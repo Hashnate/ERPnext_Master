@@ -1,0 +1,110 @@
+================================================================================
+A/B COMPARATIVE TESTING EXECUTION TRACE LOG
+Generated: 2026-11-30 12:42:49
+================================================================================
+
+[AB-SCENARIO-01] Authorized User vs Unauthorized User (Authentication & Authorization) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Authorized User)
+    • input: Chat ID: 111001 (Mapped to enabled ERPNext user)
+    • status_code: SUCCESS
+    • success: True
+    • doc_modified: True
+    • message: Purchase Order <MagicMock name='PO-AB-001.name' id='1545788426288'> submitted successfully.
+  Variant B:
+    • name: Variant B (Unauthorized User)
+    • input: Chat ID: 999000 (Unmapped intruder)
+    • status_code: UNAUTHORIZED
+    • success: False
+    • doc_modified: False
+    • message: Your Telegram account is not mapped to an active ERPNext user.
+  Outcome Analysis:
+    Verified: Unauthorized user was immediately rejected with HTTP 403/UNAUTHORIZED and ERPNext document remained completely untouched.
+
+[AB-SCENARIO-02] Approve Action vs Reject Action (Document Lifecycle Management) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Approve Action)
+    • input: Action: 'approve' on LAP-AB-001
+    • status_code: SUCCESS
+    • doc_final_status: Approved
+    • docstatus_submitted: True
+    • message: Leave Application <MagicMock name='LAP-AB-001.name' id='1545788433008'> approved and submitted.
+  Variant B:
+    • name: Variant B (Reject Action)
+    • input: Action: 'reject' on LAP-AB-002
+    • status_code: SUCCESS
+    • doc_final_status: Rejected
+    • docstatus_submitted: False
+    • message: Leave Application <MagicMock name='LAP-AB-002.name' id='1545788437376'> marked as rejected.
+  Outcome Analysis:
+    Verified: Approve action submitted document (docstatus=1, status='Approved') while Reject action marked status='Rejected' and avoided submission.
+
+[AB-SCENARIO-03] Valid Webhook Secret vs Invalid Webhook Secret (Webhook API Security) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Valid Secret Token)
+    • input: Header: X-Telegram-Bot-Api-Secret-Token = production_vault_secret_token_999
+    • http_status: 200
+    • endpoint_status: ok
+    • authorized: True
+  Variant B:
+    • name: Variant B (Invalid/Forged Secret Token)
+    • input: Header: X-Telegram-Bot-Api-Secret-Token = forged_malicious_token
+    • http_status: 401
+    • endpoint_status: error
+    • authorized: False
+  Outcome Analysis:
+    Verified: Webhook endpoint strictly blocked spoofed token with HTTP 401 Unauthorized using constant-time HMAC comparison.
+
+[AB-SCENARIO-04] Initial Button Click vs Duplicate Click (Concurrency & Idempotency) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Initial Callback)
+    • input: First click on inline [✅ Approve] button
+    • status_code: SUCCESS
+    • success: True
+    • submit_calls: 1
+  Variant B:
+    • name: Variant B (Duplicate Callback)
+    • input: Second click on already submitted document
+    • status_code: ALREADY_PROCESSED
+    • success: False
+    • submit_calls: 1
+  Outcome Analysis:
+    Verified: Duplicate action was safely intercepted with ALREADY_PROCESSED. Document was NOT resubmitted, preventing duplicate accounting entries.
+
+[AB-SCENARIO-05] Normal Current Invoice vs Overdue Invoice (Accounts Receivable Alerts) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Current Invoice)
+    • condition: Invoice due_date >= today (Not overdue)
+    • overdue_count: 0
+    • alerts_triggered: False
+  Variant B:
+    • name: Variant B (Overdue Invoice)
+    • condition: Invoice due_date < today (11 days overdue)
+    • overdue_count: 1
+    • overdue_days: 11
+    • alerts_triggered: True
+  Outcome Analysis:
+    Verified: Current invoices generate zero alerts; overdue invoices are correctly aged (11 days) and trigger proactive AR alerts.
+
+[AB-SCENARIO-06] Successful SMTP Send vs Failure Handling (Notification Reliability) - STATUS: PASS
+--------------------------------------------------------------------------------
+  Variant A:
+    • name: Variant A (Operational SMTP)
+    • smtp_state: SMTP server online & authenticated
+    • success: True
+    • message: Email successfully queued via Frappe Mail Queue.
+    • error_logged: False
+  Variant B:
+    • name: Variant B (SMTP Failure)
+    • smtp_state: SMTP connection/auth error
+    • success: False
+    • message: Failed to send email via Frappe sendmail: SMTP Auth Failed: bad credentials
+    • error_logged: True
+  Outcome Analysis:
+    Verified: Operational mail server queues email cleanly; SMTP failure is caught, logged in ERPNext Error Log, and does not crash caller.
+

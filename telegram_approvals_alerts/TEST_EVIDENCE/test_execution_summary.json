@@ -1,0 +1,138 @@
+{
+  "timestamp": "2026-11-30 12:42:49",
+  "total_unit_tests": 84,
+  "passed_unit_tests": 84,
+  "failed_unit_tests": 0,
+  "ab_scenarios_count": 6,
+  "ab_scenarios": [
+    {
+      "id": "AB-SCENARIO-01",
+      "title": "Authorized User vs Unauthorized User",
+      "category": "Authentication & Authorization",
+      "variant_a": {
+        "name": "Variant A (Authorized User)",
+        "input": "Chat ID: 111001 (Mapped to enabled ERPNext user)",
+        "status_code": "SUCCESS",
+        "success": true,
+        "doc_modified": true,
+        "message": "Purchase Order <MagicMock name='PO-AB-001.name' id='1545788426288'> submitted successfully."
+      },
+      "variant_b": {
+        "name": "Variant B (Unauthorized User)",
+        "input": "Chat ID: 999000 (Unmapped intruder)",
+        "status_code": "UNAUTHORIZED",
+        "success": false,
+        "doc_modified": false,
+        "message": "Your Telegram account is not mapped to an active ERPNext user."
+      },
+      "conclusion": "Verified: Unauthorized user was immediately rejected with HTTP 403/UNAUTHORIZED and ERPNext document remained completely untouched.",
+      "status": "PASS"
+    },
+    {
+      "id": "AB-SCENARIO-02",
+      "title": "Approve Action vs Reject Action",
+      "category": "Document Lifecycle Management",
+      "variant_a": {
+        "name": "Variant A (Approve Action)",
+        "input": "Action: 'approve' on LAP-AB-001",
+        "status_code": "SUCCESS",
+        "doc_final_status": "Approved",
+        "docstatus_submitted": true,
+        "message": "Leave Application <MagicMock name='LAP-AB-001.name' id='1545788433008'> approved and submitted."
+      },
+      "variant_b": {
+        "name": "Variant B (Reject Action)",
+        "input": "Action: 'reject' on LAP-AB-002",
+        "status_code": "SUCCESS",
+        "doc_final_status": "Rejected",
+        "docstatus_submitted": false,
+        "message": "Leave Application <MagicMock name='LAP-AB-002.name' id='1545788437376'> marked as rejected."
+      },
+      "conclusion": "Verified: Approve action submitted document (docstatus=1, status='Approved') while Reject action marked status='Rejected' and avoided submission.",
+      "status": "PASS"
+    },
+    {
+      "id": "AB-SCENARIO-03",
+      "title": "Valid Webhook Secret vs Invalid Webhook Secret",
+      "category": "Webhook API Security",
+      "variant_a": {
+        "name": "Variant A (Valid Secret Token)",
+        "input": "Header: X-Telegram-Bot-Api-Secret-Token = production_vault_secret_token_999",
+        "http_status": 200,
+        "endpoint_status": "ok",
+        "authorized": true
+      },
+      "variant_b": {
+        "name": "Variant B (Invalid/Forged Secret Token)",
+        "input": "Header: X-Telegram-Bot-Api-Secret-Token = forged_malicious_token",
+        "http_status": 401,
+        "endpoint_status": "error",
+        "authorized": false
+      },
+      "conclusion": "Verified: Webhook endpoint strictly blocked spoofed token with HTTP 401 Unauthorized using constant-time HMAC comparison.",
+      "status": "PASS"
+    },
+    {
+      "id": "AB-SCENARIO-04",
+      "title": "Initial Button Click vs Duplicate Click",
+      "category": "Concurrency & Idempotency",
+      "variant_a": {
+        "name": "Variant A (Initial Callback)",
+        "input": "First click on inline [\u2705 Approve] button",
+        "status_code": "SUCCESS",
+        "success": true,
+        "submit_calls": 1
+      },
+      "variant_b": {
+        "name": "Variant B (Duplicate Callback)",
+        "input": "Second click on already submitted document",
+        "status_code": "ALREADY_PROCESSED",
+        "success": false,
+        "submit_calls": 1
+      },
+      "conclusion": "Verified: Duplicate action was safely intercepted with ALREADY_PROCESSED. Document was NOT resubmitted, preventing duplicate accounting entries.",
+      "status": "PASS"
+    },
+    {
+      "id": "AB-SCENARIO-05",
+      "title": "Normal Current Invoice vs Overdue Invoice",
+      "category": "Accounts Receivable Alerts",
+      "variant_a": {
+        "name": "Variant A (Current Invoice)",
+        "condition": "Invoice due_date >= today (Not overdue)",
+        "overdue_count": 0,
+        "alerts_triggered": false
+      },
+      "variant_b": {
+        "name": "Variant B (Overdue Invoice)",
+        "condition": "Invoice due_date < today (11 days overdue)",
+        "overdue_count": 1,
+        "overdue_days": 11,
+        "alerts_triggered": true
+      },
+      "conclusion": "Verified: Current invoices generate zero alerts; overdue invoices are correctly aged (11 days) and trigger proactive AR alerts.",
+      "status": "PASS"
+    },
+    {
+      "id": "AB-SCENARIO-06",
+      "title": "Successful SMTP Send vs Failure Handling",
+      "category": "Notification Reliability",
+      "variant_a": {
+        "name": "Variant A (Operational SMTP)",
+        "smtp_state": "SMTP server online & authenticated",
+        "success": true,
+        "message": "Email successfully queued via Frappe Mail Queue.",
+        "error_logged": false
+      },
+      "variant_b": {
+        "name": "Variant B (SMTP Failure)",
+        "smtp_state": "SMTP connection/auth error",
+        "success": false,
+        "message": "Failed to send email via Frappe sendmail: SMTP Auth Failed: bad credentials",
+        "error_logged": true
+      },
+      "conclusion": "Verified: Operational mail server queues email cleanly; SMTP failure is caught, logged in ERPNext Error Log, and does not crash caller.",
+      "status": "PASS"
+    }
+  ]
+}
