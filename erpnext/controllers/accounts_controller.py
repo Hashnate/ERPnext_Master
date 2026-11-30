@@ -2022,7 +2022,10 @@ from erpnext.accounts.services.child_item_update import update_child_qty_rate
 
 @erpnext.allow_regional
 def validate_regional(doc):
-	pass
+	if getattr(doc, "company", None) and frappe.db.exists("VAT Settings", doc.company):
+		from erpnext.accounts.vat import validate_vat_item_flags
+
+		validate_vat_item_flags(doc)
 
 
 @erpnext.allow_regional

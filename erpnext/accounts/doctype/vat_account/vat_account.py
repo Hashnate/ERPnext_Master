@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class SriLankaVATAccount(Document):
+class VATAccount(Document):
 	pass

@@ -20,7 +20,7 @@ def rename_vat_settings(doc, method, old_name: str, new_name: str, merge: bool =
 	for doctype in (
 		"UAE VAT Settings",
 		"South Africa VAT Settings",
-		"Sri Lanka VAT Settings",
+		"VAT Settings",
 		"Sri Lanka Payroll Settings",
 	):
 		if frappe.db.exists(doctype, old_name) and not frappe.db.exists(doctype, new_name):

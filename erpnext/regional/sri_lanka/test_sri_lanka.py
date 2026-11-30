@@ -40,7 +40,11 @@ def _install_frappe_stub_if_missing():
 		raise _ValidationError(msg)
 
 	frappe_mod.throw = _throw
-	frappe_mod.db = types.SimpleNamespace(exists=lambda *a, **kw: False, get_value=lambda *a, **kw: None)
+	frappe_mod.db = types.SimpleNamespace(
+		exists=lambda *a, **kw: False,
+		get_value=lambda *a, **kw: None,
+		count=lambda *a, **kw: 0,
+	)
 	frappe_mod.has_permission = lambda *a, **kw: True
 	frappe_mod.get_all = lambda *a, **kw: []
 	frappe_mod.get_doc = lambda *a, **kw: None
@@ -128,6 +132,12 @@ _install_frappe_stub_if_missing()
 
 import frappe  # noqa: E402
 
+from erpnext.accounts.doctype.vat_settings.vat_settings import VATSettings  # noqa: E402
+from erpnext.accounts.vat import (  # noqa: E402
+	_replace_or_insert_vat_sidebar_items,
+	validate_vat_item_flags,
+	validate_vat_report_filters,
+)
 from erpnext.regional.doctype.sri_lanka_payroll_entry.sri_lanka_payroll_entry import (  # noqa: E402
 	SriLankaPayrollEntry,
 )
@@ -712,8 +722,8 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 		repo_root = Path(__file__).resolve().parents[3]
 		json_paths = [
 			repo_root / "erpnext/setup/setup_wizard/data/country_wise_tax.json",
-			repo_root / "erpnext/regional/doctype/sri_lanka_vat_settings/sri_lanka_vat_settings.json",
-			repo_root / "erpnext/regional/doctype/sri_lanka_vat_account/sri_lanka_vat_account.json",
+			repo_root / "erpnext/accounts/doctype/vat_settings/vat_settings.json",
+			repo_root / "erpnext/accounts/doctype/vat_account/vat_account.json",
 			repo_root / "erpnext/regional/doctype/sri_lanka_payroll_settings/sri_lanka_payroll_settings.json",
 			repo_root / "erpnext/regional/doctype/sri_lanka_apit_slab/sri_lanka_apit_slab.json",
 			repo_root / "erpnext/regional/doctype/sri_lanka_payroll_entry/sri_lanka_payroll_entry.json",
@@ -721,7 +731,7 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 			repo_root / "erpnext/regional/print_format/sri_lanka_tax_invoice/sri_lanka_tax_invoice.json",
 			repo_root / "erpnext/regional/print_format/sri_lanka_simplified_tax_invoice/sri_lanka_simplified_tax_invoice.json",
 			repo_root / "erpnext/regional/print_format/sri_lanka_payslip/sri_lanka_payslip.json",
-			repo_root / "erpnext/regional/report/sri_lanka_vat_return/sri_lanka_vat_return.json",
+			repo_root / "erpnext/accounts/report/vat_return/vat_return.json",
 			repo_root / "erpnext/regional/report/sri_lanka_epf_c_form/sri_lanka_epf_c_form.json",
 			repo_root / "erpnext/regional/report/sri_lanka_etf_return/sri_lanka_etf_return.json",
 			repo_root / "erpnext/regional/report/sri_lanka_apit_schedule/sri_lanka_apit_schedule.json",
@@ -741,8 +751,20 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 
 		accounts_sidebar = json.loads((repo_root / "erpnext/accounts/sidebar/accounts/accounts.json").read_text(encoding="utf-8"))
 		sidebar_targets = {item.get("link_to") for item in accounts_sidebar.get("items", [])}
-		self.assertIn("Sri Lanka VAT Settings", sidebar_targets)
-		self.assertIn("Sri Lanka VAT Return", sidebar_targets)
+		self.assertIn("VAT Settings", sidebar_targets)
+		self.assertIn("VAT Return", sidebar_targets)
+		self.assertNotIn("Sri Lanka VAT Settings", sidebar_targets)
+		self.assertNotIn("Sri Lanka VAT Return", sidebar_targets)
+
+		accounting_ws = json.loads((repo_root / "erpnext/accounts/workspace/accounting/accounting.json").read_text(encoding="utf-8"))
+		ws_links = {
+			item.get("link_to"): item
+			for item in accounting_ws.get("links", [])
+			if item.get("link_to") in ("VAT Settings", "VAT Return")
+		}
+		self.assertEqual(set(ws_links), {"VAT Settings", "VAT Return"})
+		self.assertFalse(ws_links["VAT Settings"].get("only_for"))
+		self.assertFalse(ws_links["VAT Return"].get("only_for"))
 
 		expected_hr_labels = {
 			"Sri Lanka Payroll Entry": "Monthly Payroll Entry",
@@ -805,16 +827,83 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 		self.assertEqual(labels["Sri Lanka EPF C Form"], "EPF C Form")
 		self.assertEqual(labels["Sri Lanka ETF Return"], "ETF Return")
 
+	def test_validate_vat_report_filters_works_for_any_country(self):
+		res = validate_vat_report_filters(
+			{"company": "Global Co", "from_date": "2026-11-01", "to_date": "2026-11-30"},
+			"VAT Return",
+		)
+		self.assertEqual(res.company, "Global Co")
+		with self.assertRaises(frappe.ValidationError):
+			validate_vat_report_filters(
+				{"company": "Global Co", "from_date": "2026-11-30", "to_date": "2026-11-01"},
+				"VAT Return",
+			)
+
+	def test_platform_vat_settings_allows_non_sri_lanka_company(self):
+		orig_get_cached_value = frappe.get_cached_value
+		try:
+			frappe.get_cached_value = lambda dt, name, field=None: (
+				("Global Co", 0) if dt == "Account" else "United Kingdom"
+			)
+			doc = VATSettings(
+				{
+					"company": "Global Co",
+					"default_vat_rate": 20.0,
+					"vat_accounts": [frappe._dict(idx=1, account="Output VAT - GC", vat_type="Output VAT")],
+				}
+			)
+			doc.is_new = lambda: True
+			doc.has_value_changed = lambda f: False
+			doc.validate()
+
+			bad_doc = VATSettings(
+				{
+					"company": "Global Co",
+					"vat_accounts": [
+						frappe._dict(idx=1, account="Output VAT - GC", vat_type="Output VAT"),
+						frappe._dict(idx=2, account="Output VAT - GC", vat_type="Output VAT"),
+					],
+				}
+			)
+			bad_doc.is_new = lambda: True
+			bad_doc.has_value_changed = lambda f: False
+			with self.assertRaises(frappe.ValidationError):
+				bad_doc.validate()
+		finally:
+			frappe.get_cached_value = orig_get_cached_value
+
+	def test_platform_vat_sidebar_replaces_legacy_sri_lanka_links(self):
+		items = [
+			{"type": "Section Break", "label": "Taxes"},
+			{"type": "Link", "link_to": "Tax Rule", "label": "Tax Rule", "child": 1},
+			{"type": "Link", "link_to": "Sri Lanka VAT Settings", "label": "Sri Lanka VAT Settings", "child": 1},
+			{"type": "Link", "link_to": "Sri Lanka VAT Return", "label": "Sri Lanka VAT Return", "child": 1},
+		]
+		new_items = [
+			{"type": "Link", "link_to": "VAT Settings", "label": "VAT Settings", "child": 1},
+			{"type": "Link", "link_to": "VAT Return", "label": "VAT Return", "child": 1},
+		]
+		self.assertTrue(_replace_or_insert_vat_sidebar_items(items, new_items))
+		targets = [row.get("link_to") for row in items if row.get("link_to")]
+		self.assertEqual(targets, ["Tax Rule", "VAT Settings", "VAT Return"])
+
+	def test_validate_vat_item_flags_generic(self):
+		doc = frappe._dict(
+			items=[frappe._dict(idx=1, item_code="ITEM-1", is_exempt=1, is_zero_rated=1, tax_rate=0.0)]
+		)
+		with self.assertRaises(frappe.ValidationError):
+			validate_vat_item_flags(doc)
+
 	def test_validate_sri_lanka_report_filters(self):
 		res = validate_sri_lanka_report_filters(
 			{"company": "Lanka Co", "from_date": "2026-11-01", "to_date": "2026-11-30"},
-			"Sri Lanka VAT Return",
+			"Sri Lanka EPF C Form",
 		)
 		self.assertEqual(res.company, "Lanka Co")
 		with self.assertRaises(frappe.ValidationError):
 			validate_sri_lanka_report_filters(
 				{"company": "Lanka Co", "from_date": "2026-11-30", "to_date": "2026-11-01"},
-				"Sri Lanka VAT Return",
+				"Sri Lanka EPF C Form",
 			)
 
 	def test_sri_lanka_salary_slip_html_excludes_apit_from_employer_box(self):

@@ -1223,6 +1223,7 @@ def get_doctypes_to_be_ignored():
 		"South Africa VAT Settings",
 		"Tax Rule",
 		"UAE VAT Settings",
+		"VAT Settings",
 		"Vehicle",
 	]
 

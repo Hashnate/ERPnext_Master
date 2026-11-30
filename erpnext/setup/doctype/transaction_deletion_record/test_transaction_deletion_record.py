@@ -803,6 +803,7 @@ class TestTransactionDeletionRecord(ERPNextTestSuite):
 			"Email Digest",
 			"UAE VAT Settings",
 			"South Africa VAT Settings",
+			"VAT Settings",
 			"Shareholder",
 			"Vehicle",
 			"Plant Floor",

@@ -1456,8 +1456,10 @@ def get_regional_round_off_accounts(company, account_list, doc=None):
 
 @erpnext.allow_regional
 def update_itemised_tax_data(doc):
-	# Don't delete this method, used for localization
-	pass
+	if getattr(doc, "company", None) and frappe.db.exists("VAT Settings", doc.company):
+		from erpnext.accounts.vat import update_itemised_tax_data as update_platform_vat_tax_data
+
+		update_platform_vat_tax_data(doc)
 
 
 @erpnext.allow_regional

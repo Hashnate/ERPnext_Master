@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and contributors
 // For license information, please see license.txt
 
-frappe.query_reports["Sri Lanka VAT Return"] = {
+frappe.query_reports["VAT Return"] = {
 	filters: [
 		{
 			fieldname: "company",
@@ -10,13 +10,6 @@ frappe.query_reports["Sri Lanka VAT Return"] = {
 			options: "Company",
 			reqd: 1,
 			default: frappe.defaults.get_user_default("Company"),
-			get_query: function () {
-				return {
-					filters: {
-						country: "Sri Lanka",
-					},
-				};
-			},
 		},
 		{
 			fieldname: "from_date",

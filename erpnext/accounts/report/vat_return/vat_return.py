@@ -5,16 +5,20 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-from erpnext.regional.sri_lanka.utils import validate_sri_lanka_report_filters
-from erpnext.regional.sri_lanka.vat import compute_vat_return_summary, get_sri_lanka_vat_accounts
+from erpnext.accounts.vat import (
+	VATReturnSummary,
+	compute_vat_return_summary,
+	get_vat_accounts,
+	validate_vat_report_filters,
+)
 
 
 def execute(filters=None):
-	filters = validate_sri_lanka_report_filters(filters, _("Sri Lanka VAT Return"))
+	filters = validate_vat_report_filters(filters, _("VAT Return"))
 
 	columns = get_columns()
 	data = get_data(filters)
-	currency = frappe.get_cached_value("Company", filters.company, "default_currency") or "LKR"
+	currency = frappe.get_cached_value("Company", filters.company, "default_currency")
 	for row in data:
 		row["currency"] = currency
 	return columns, data
@@ -72,38 +76,43 @@ def _fetch_invoice_rows(doctype: str, filters: frappe._dict, vat_accounts: dict)
 				t.base_tax_amount_after_discount_amount
 			)
 
+	item_doctype = f"{doctype} Item"
+	meta = frappe.get_meta(item_doctype)
+	item_fields = ["parent", "base_net_amount"]
+	for optional_field in ("is_zero_rated", "is_exempt", "tax_rate", "tax_amount"):
+		if meta.has_field(optional_field):
+			item_fields.append(optional_field)
+
 	items = frappe.get_all(
-		f"{doctype} Item",
+		item_doctype,
 		filters={"parent": ["in", list(invoice_map)]},
-		fields=["parent", "base_net_amount", "is_zero_rated", "is_exempt", "tax_rate", "tax_amount"],
+		fields=item_fields,
 	)
 
 	rows = []
 	for item in items:
 		inv = invoice_map[item.parent]
-		vat_amt = flt(item.tax_amount)
-		if not vat_amt and not item.is_exempt and not item.is_zero_rated and item.parent in tax_by_invoice:
+		is_exempt = item.get("is_exempt") or 0
+		is_zero_rated = item.get("is_zero_rated") or 0
+		vat_amt = flt(item.get("tax_amount"))
+		if not vat_amt and not is_exempt and not is_zero_rated and item.parent in tax_by_invoice:
 			vat_amt = tax_by_invoice[item.parent]
 			tax_by_invoice[item.parent] = 0.0
 		rows.append(
 			{
 				"net_amount": flt(item.base_net_amount),
 				"vat_amount": vat_amt,
-				"is_zero_rated": item.is_zero_rated,
-				"is_exempt": item.is_exempt,
-				"tax_rate": flt(item.tax_rate),
+				"is_zero_rated": is_zero_rated,
+				"is_exempt": is_exempt,
+				"tax_rate": flt(item.get("tax_rate")),
 				"is_return": inv.is_return,
 			}
 		)
 	return rows
 
 
-def get_data(filters: frappe._dict) -> list[dict]:
-	vat_accounts = get_sri_lanka_vat_accounts(filters.company)
-	sales_rows = _fetch_invoice_rows("Sales Invoice", filters, vat_accounts)
-	purchase_rows = _fetch_invoice_rows("Purchase Invoice", filters, vat_accounts)
-	summary = compute_vat_return_summary(sales_rows, purchase_rows)
-
+def format_vat_return_rows(summary: VATReturnSummary, country: str | None = None) -> list[dict]:
+	"""Format VATReturnSummary into report rows (supports country-specific box layouts)."""
 	return [
 		{
 			"box": "1",
@@ -154,3 +163,12 @@ def get_data(filters: frappe._dict) -> list[dict]:
 			"vat_amount": summary.net_vat_payable,
 		},
 	]
+
+
+def get_data(filters: frappe._dict) -> list[dict]:
+	vat_accounts = get_vat_accounts(filters.company)
+	sales_rows = _fetch_invoice_rows("Sales Invoice", filters, vat_accounts)
+	purchase_rows = _fetch_invoice_rows("Purchase Invoice", filters, vat_accounts)
+	summary = compute_vat_return_summary(sales_rows, purchase_rows)
+	country = frappe.get_cached_value("Company", filters.company, "country")
+	return format_vat_return_rows(summary, country=country)

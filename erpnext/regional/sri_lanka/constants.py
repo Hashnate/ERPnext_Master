@@ -10,7 +10,7 @@ DocTypes and Templates; runtime calculations always read from configured records
 COUNTRY_NAME = "Sri Lanka"
 DEFAULT_CURRENCY = "LKR"
 
-# Seed default standard VAT rate (%) — configurable via Tax Templates / Sri Lanka VAT Settings
+# Seed default standard VAT rate (%) — configurable via Tax Templates / VAT Settings
 DEFAULT_VAT_RATE = 18.0
 
 # Seed default statutory payroll rates (%) — configurable via Sri Lanka Payroll Settings

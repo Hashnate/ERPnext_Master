@@ -5,6 +5,11 @@ import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 from frappe.permissions import add_permission, update_permission_property
 
+from erpnext.accounts.vat import (
+	ensure_vat_custom_fields,
+	ensure_vat_permissions,
+	ensure_vat_ui,
+)
 from erpnext.regional.sri_lanka.constants import (
 	DEFAULT_EPF_EMPLOYEE_RATE,
 	DEFAULT_EPF_EMPLOYER_RATE,
@@ -31,183 +36,9 @@ def setup(company=None, patch=True):
 
 
 def make_custom_fields(update=True):
-	is_zero_rated = dict(
-		fieldname="is_zero_rated",
-		label="Is Zero Rated",
-		fieldtype="Check",
-		fetch_from="item_code.is_zero_rated",
-		fetch_if_empty=1,
-		insert_after="description",
-		print_hide=1,
-	)
-	is_exempt = dict(
-		fieldname="is_exempt",
-		label="Is Exempt",
-		fieldtype="Check",
-		fetch_from="item_code.is_exempt",
-		fetch_if_empty=1,
-		insert_after="is_zero_rated",
-		print_hide=1,
-	)
-
-	invoice_item_tax_fields = [
-		is_zero_rated,
-		is_exempt,
-		dict(
-			fieldname="tax_rate",
-			label="Tax Rate",
-			fieldtype="Float",
-			insert_after="is_exempt",
-			print_hide=1,
-			hidden=1,
-			read_only=1,
-		),
-		dict(
-			fieldname="tax_amount",
-			label="Tax Amount",
-			fieldtype="Currency",
-			insert_after="tax_rate",
-			print_hide=1,
-			hidden=1,
-			read_only=1,
-			options="currency",
-		),
-		dict(
-			fieldname="total_amount",
-			label="Total Amount",
-			fieldtype="Currency",
-			insert_after="tax_amount",
-			print_hide=1,
-			hidden=1,
-			read_only=1,
-			options="currency",
-		),
-	]
+	ensure_vat_custom_fields(update=update)
 
 	custom_fields = {
-		"Company": [
-			dict(
-				fieldname="tin_number",
-				label="TIN Number",
-				fieldtype="Data",
-				insert_after="tax_id",
-			),
-			dict(
-				fieldname="vat_reg_no",
-				label="VAT Registration Number",
-				fieldtype="Data",
-				insert_after="tin_number",
-			),
-			dict(
-				fieldname="is_vat_registered",
-				label="Is VAT Registered",
-				fieldtype="Check",
-				insert_after="vat_reg_no",
-			),
-		],
-		"Customer": [
-			dict(
-				fieldname="tin_number",
-				label="TIN Number",
-				fieldtype="Data",
-				insert_after="tax_id",
-			),
-			dict(
-				fieldname="vat_reg_no",
-				label="VAT Registration Number",
-				fieldtype="Data",
-				insert_after="tin_number",
-			),
-			dict(
-				fieldname="is_vat_registered",
-				label="Is VAT Registered",
-				fieldtype="Check",
-				insert_after="vat_reg_no",
-			),
-		],
-		"Supplier": [
-			dict(
-				fieldname="tin_number",
-				label="TIN Number",
-				fieldtype="Data",
-				insert_after="tax_id",
-			),
-			dict(
-				fieldname="vat_reg_no",
-				label="VAT Registration Number",
-				fieldtype="Data",
-				insert_after="tin_number",
-			),
-			dict(
-				fieldname="is_vat_registered",
-				label="Is VAT Registered",
-				fieldtype="Check",
-				insert_after="vat_reg_no",
-			),
-		],
-		"Item": [
-			dict(
-				fieldname="is_zero_rated",
-				label="Is Zero Rated",
-				fieldtype="Check",
-				insert_after="item_group",
-				print_hide=1,
-			),
-			dict(
-				fieldname="is_exempt",
-				label="Is Exempt",
-				fieldtype="Check",
-				insert_after="is_zero_rated",
-				print_hide=1,
-			),
-		],
-		"Sales Invoice": [
-			dict(
-				fieldname="vat_invoice_type",
-				label="VAT Invoice Type",
-				fieldtype="Select",
-				options="\nTax Invoice\nSimplified Tax Invoice",
-				default="Simplified Tax Invoice",
-				insert_after="naming_series",
-				print_hide=1,
-			),
-			dict(
-				fieldname="company_vat_reg_no",
-				label="Company VAT Registration No.",
-				fieldtype="Read Only",
-				fetch_from="company.vat_reg_no",
-				insert_after="company_address",
-				print_hide=1,
-			),
-			dict(
-				fieldname="customer_vat_reg_no",
-				label="Customer VAT Registration No.",
-				fieldtype="Read Only",
-				fetch_from="customer.vat_reg_no",
-				insert_after="customer_address",
-				print_hide=1,
-			),
-		],
-		"Purchase Invoice": [
-			dict(
-				fieldname="company_vat_reg_no",
-				label="Company VAT Registration No.",
-				fieldtype="Read Only",
-				fetch_from="company.vat_reg_no",
-				insert_after="shipping_address",
-				print_hide=1,
-			),
-			dict(
-				fieldname="supplier_vat_reg_no",
-				label="Supplier VAT Registration No.",
-				fieldtype="Read Only",
-				fetch_from="supplier.vat_reg_no",
-				insert_after="supplier_address",
-				print_hide=1,
-			),
-		],
-		"Sales Invoice Item": invoice_item_tax_fields,
-		"Purchase Invoice Item": invoice_item_tax_fields,
 		"Bank": [
 			dict(
 				fieldname="sri_lanka_bank_code",
@@ -341,8 +172,8 @@ def add_print_formats():
 
 
 def add_custom_roles_for_reports():
+	ensure_vat_permissions()
 	report_roles = {
-		"Sri Lanka VAT Return": ["Accounts User", "Accounts Manager", "Auditor"],
 		"Sri Lanka EPF C Form": ["HR User", "HR Manager", "Accounts Manager"],
 		"Sri Lanka ETF Return": ["HR User", "HR Manager", "Accounts Manager"],
 		"Sri Lanka APIT Schedule": ["HR User", "HR Manager", "Accounts Manager"],
@@ -357,9 +188,8 @@ def add_custom_roles_for_reports():
 
 
 def add_permissions():
+	ensure_vat_permissions()
 	for doctype in (
-		"Sri Lanka VAT Settings",
-		"Sri Lanka VAT Account",
 		"Sri Lanka Payroll Settings",
 		"Sri Lanka APIT Slab",
 		"Sri Lanka Payroll Entry",
@@ -386,7 +216,7 @@ def seed_bank_codes():
 
 
 def seed_company_settings(company: str):
-	if not frappe.db.exists("Sri Lanka VAT Settings", company):
+	if not frappe.db.exists("VAT Settings", company):
 		vat_accounts = frappe.get_all(
 			"Account",
 			filters={"company": company, "account_type": "Tax", "is_group": 0},
@@ -395,7 +225,7 @@ def seed_company_settings(company: str):
 		if vat_accounts:
 			doc = frappe.get_doc(
 				{
-					"doctype": "Sri Lanka VAT Settings",
+					"doctype": "VAT Settings",
 					"company": company,
 					"default_vat_rate": DEFAULT_VAT_RATE,
 					"vat_accounts": [
@@ -706,99 +536,9 @@ def _sync_sidebar_doctype(doctype: str, name: str, operations: list[tuple[str, s
 	doc.save()
 
 
-def _sync_accounting_workspace():
-	if not frappe.db.exists("DocType", "Workspace") or not frappe.db.exists("Workspace", "Accounting"):
-		return
-
-	ws = frappe.get_doc("Workspace", "Accounting")
-	links = [row.as_dict() for row in (ws.get("links") or [])]
-	existing_targets = {row.get("link_to") for row in links if row.get("link_to")}
-	vat_links = [
-		{
-			"hidden": 0,
-			"is_query_report": 0,
-			"label": "Sri Lanka VAT Settings",
-			"link_count": 0,
-			"link_to": "Sri Lanka VAT Settings",
-			"link_type": "DocType",
-			"onboard": 0,
-			"only_for": "Sri Lanka",
-			"type": "Link",
-		},
-		{
-			"hidden": 0,
-			"is_query_report": 1,
-			"label": "Sri Lanka VAT Return",
-			"link_count": 0,
-			"link_to": "Sri Lanka VAT Return",
-			"link_type": "Report",
-			"onboard": 0,
-			"only_for": "Sri Lanka",
-			"type": "Link",
-		},
-	]
-	to_add = [item for item in vat_links if item["link_to"] not in existing_targets]
-	if not to_add:
-		return
-
-	insert_at = len(links)
-	in_card = False
-	card_idx = None
-	for idx, row in enumerate(links):
-		if row.get("type") == "Card Break":
-			if in_card:
-				insert_at = idx
-				break
-			if row.get("label") == "Tax & Compliance":
-				in_card = True
-				card_idx = idx
-
-	for offset, item in enumerate(to_add):
-		links.insert(insert_at + offset, item)
-
-	if card_idx is not None:
-		links[card_idx]["link_count"] = int(links[card_idx].get("link_count") or 0) + len(to_add)
-
-	ws.set("links", [])
-	for item in links:
-		item.pop("name", None)
-		item.pop("idx", None)
-		ws.append("links", item)
-	ws.flags.ignore_permissions = True
-	ws.save()
-
-
 def sync_sri_lanka_ui():
-	"""Add Sri Lanka VAT and Payroll links into ERPNext Accounts and HRMS Payroll sidebars/workspaces."""
-	vat_items = [
-		{
-			"child": 1,
-			"collapsible": 1,
-			"indent": 0,
-			"keep_closed": 0,
-			"label": "Sri Lanka VAT Settings",
-			"link_to": "Sri Lanka VAT Settings",
-			"link_type": "DocType",
-			"open_in_new_tab": 0,
-			"show_arrow": 0,
-			"type": "Link",
-		},
-		{
-			"child": 1,
-			"collapsible": 1,
-			"indent": 0,
-			"keep_closed": 0,
-			"label": "Sri Lanka VAT Return",
-			"link_to": "Sri Lanka VAT Return",
-			"link_type": "Report",
-			"open_in_new_tab": 0,
-			"show_arrow": 0,
-			"type": "Link",
-		},
-	]
-	for sb_doctype in ("Sidebar", "Workspace Sidebar"):
-		_sync_sidebar_doctype(sb_doctype, "Accounts", [("section", "Taxes", vat_items)])
-	_sync_accounting_workspace()
+	"""Sync platform VAT links and Sri Lanka HRMS Payroll sidebar/workspace links."""
+	ensure_vat_ui()
 
 	if frappe.db.exists("DocType", "Salary Slip"):
 		payroll_entry_item = [
@@ -891,7 +631,6 @@ def after_migrate_sri_lanka():
 	has_sri_lanka = (
 		frappe.db.exists("Company", {"country": "Sri Lanka"})
 		or (frappe.db.exists("DocType", "Sri Lanka Payroll Settings") and frappe.db.count("Sri Lanka Payroll Settings"))
-		or (frappe.db.exists("DocType", "Sri Lanka VAT Settings") and frappe.db.count("Sri Lanka VAT Settings"))
 	)
 	if not has_sri_lanka:
 		return

@@ -5,27 +5,19 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
-from erpnext import get_region
-from erpnext.regional.sri_lanka.constants import COUNTRY_NAME
 
-
-class SriLankaVATSettings(Document):
+class VATSettings(Document):
 	def validate(self):
 		self.validate_company_unchanged()
-		self.validate_company_region()
 		self.validate_accounts()
 
 	def validate_company_unchanged(self):
 		if not self.is_new() and self.has_value_changed("company"):
 			frappe.throw(
-				_("Company cannot be changed, create Sri Lanka VAT Settings for {0} instead").format(
+				_("Company cannot be changed, create VAT Settings for {0} instead").format(
 					frappe.bold(self.company)
 				)
 			)
-
-	def validate_company_region(self):
-		if self.company and get_region(self.company) != COUNTRY_NAME:
-			frappe.throw(_("Company {0} is not in Sri Lanka.").format(frappe.bold(self.company)))
 
 	def validate_accounts(self):
 		accounts = set()
