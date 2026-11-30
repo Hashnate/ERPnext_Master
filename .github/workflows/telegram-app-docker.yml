@@ -1,0 +1,63 @@
+name: Build Telegram Approvals Docker Image & Run 84 Tests
+
+on:
+  push:
+    branches:
+      - risna
+    paths:
+      - 'telegram_approvals_alerts/**'
+      - '.github/workflows/telegram-app-docker.yml'
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: Build Docker Test Image & Verify 84 Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker Test Image
+        run: |
+          echo "Building telegram_approvals_alerts Docker test-runner image..."
+          docker build \
+            -f telegram_approvals_alerts/Dockerfile.test \
+            -t telegram_approvals_alerts:test \
+            telegram_approvals_alerts
+
+      - name: Create Test Results Directory
+        run: mkdir -p test-results
+
+      - name: Run All 84 Tests inside Container
+        run: |
+          echo "Executing test suite inside Docker container..."
+          docker run --rm \
+            -v ${{ github.workspace }}/test-results:/app/test-results \
+            telegram_approvals_alerts:test \
+            pytest -v --tb=short --junitxml=/app/test-results/junit_docker_report.xml
+
+      - name: Export Docker Image to Compressed Tarball
+        run: |
+          echo "Exporting Docker image to tarball for supervisor distribution..."
+          docker save telegram_approvals_alerts:test | gzip > telegram_approvals_alerts_image.tar.gz
+          ls -lh telegram_approvals_alerts_image.tar.gz
+
+      - name: Upload Docker Image Artifact (For Supervisor)
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-approvals-docker-image
+          path: telegram_approvals_alerts_image.tar.gz
+          retention-days: 30
+
+      - name: Upload Test Report Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-test-reports
+          path: test-results/
+          retention-days: 30
