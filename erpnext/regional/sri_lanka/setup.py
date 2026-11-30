@@ -498,8 +498,7 @@ SRI_LANKA_SALARY_SLIP_HTML = """<style>
 		<strong>Employer Statutory Contributions (Not Deducted from Pay):</strong>
 		EPF Liable Base: {{ doc.get_formatted('epf_liable_earnings') }} |
 		EPF Employer (12%): {{ doc.get_formatted('epf_employer_contribution') }} |
-		ETF Employer (3%): {{ doc.get_formatted('etf_employer_contribution') }} |
-		APIT / PAYE: {{ doc.get_formatted('apit_tax_amount') }}
+		ETF Employer (3%): {{ doc.get_formatted('etf_employer_contribution') }}
 	</div>
 </div>"""
 
@@ -590,8 +589,16 @@ def ensure_salary_slip_print_format():
 				"html": SRI_LANKA_SALARY_SLIP_HTML,
 			}
 		).insert(ignore_permissions=True)
-	elif frappe.db.get_value("Print Format", pf_name, "disabled"):
-		frappe.db.set_value("Print Format", pf_name, "disabled", 0, update_modified=False)
+	else:
+		existing_html, disabled = frappe.db.get_value(
+			"Print Format", pf_name, ["html", "disabled"]
+		) or (None, 0)
+		if disabled:
+			frappe.db.set_value("Print Format", pf_name, "disabled", 0, update_modified=False)
+		if existing_html and "APIT / PAYE: {{ doc.get_formatted('apit_tax_amount') }}" in existing_html:
+			frappe.db.set_value(
+				"Print Format", pf_name, "html", SRI_LANKA_SALARY_SLIP_HTML, update_modified=False
+			)
 
 	ensure_salary_slip_standard_print_layout()
 

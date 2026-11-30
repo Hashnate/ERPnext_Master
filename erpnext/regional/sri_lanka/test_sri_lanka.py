@@ -817,6 +817,13 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 				"Sri Lanka VAT Return",
 			)
 
+	def test_sri_lanka_salary_slip_html_excludes_apit_from_employer_box(self):
+		from erpnext.regional.sri_lanka.setup import SRI_LANKA_SALARY_SLIP_HTML
+
+		employer_section = SRI_LANKA_SALARY_SLIP_HTML.split("Employer Statutory Contributions", 1)[1]
+		self.assertNotIn("APIT / PAYE", employer_section)
+		self.assertNotIn("apit_tax_amount", employer_section)
+
 	def test_sri_lanka_payroll_employee_print_columns_compact(self):
 		repo_root = Path(__file__).resolve().parents[3]
 		data = json.loads(
