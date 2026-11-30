@@ -245,7 +245,13 @@ class BankStatementParser:
 
 		cleaned_table = []
 		for r in table:
-			cleaned_table.append([(c or "").strip() for c in r])
+			cleaned_row = []
+			for c in r:
+				cell_str = (c or "").strip()
+				cell_str = re.sub(r"(\d{2,4})[-\/]\s*(\d{2})[-\/]\s*(\d{2,4})", r"\1-\2-\3", cell_str)
+				cell_str = re.sub(r"\s+", " ", cell_str).strip()
+				cleaned_row.append(cell_str)
+			cleaned_table.append(cleaned_row)
 
 		# Locate header row
 		header_idx = -1
@@ -327,7 +333,7 @@ class BankStatementParser:
 		if not val:
 			return None
 
-		clean_val = val.strip().split(" ")[0]  # strip time component if any
+		clean_val = re.sub(r"[\r\n]+", "", val).strip().split(" ")[0]  # strip time component if any
 		formats = [
 			"%d/%m/%Y",
 			"%d-%m-%Y",

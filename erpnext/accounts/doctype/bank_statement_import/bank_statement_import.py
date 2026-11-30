@@ -71,7 +71,7 @@ class BankStatementImport(DataImport):
 
 			self.template_warnings = ""
 
-		if self.import_file and not self.import_file.lower().endswith(".txt"):
+		if self.import_file and not self.import_file.lower().endswith((".txt", ".pdf")):
 			self.get_importer()
 			self.validate_google_sheets_url()
 
@@ -233,6 +233,62 @@ def convert_mt940_to_csv(data_import: str, mt940_file_path: str):
 	return saved_file.file_url
 
 
+@frappe.whitelist(methods=["POST"])
+def convert_pdf_to_csv(data_import: str, pdf_file_path: str):
+	doc = frappe.get_doc("Bank Statement Import", data_import)
+	doc.check_permission("write")
+
+	_file_doc, content = get_file(pdf_file_path)
+
+	from erpnext.regional.sri_lanka.bank_reconciliation.parser import BankStatementParser
+
+	parser = BankStatementParser(bank_name=doc.bank)
+	transactions = parser.parse(content, file_type="pdf")
+
+	if not transactions:
+		frappe.throw(_("No transactions could be parsed from the uploaded PDF bank statement."))
+
+	csv_buffer = io.StringIO()
+	writer = csv.writer(csv_buffer)
+
+	headers = ["Date", "Deposit", "Withdrawal", "Description", "Reference Number", "Bank Account", "Currency"]
+	writer.writerow(headers)
+
+	currency = ""
+	if doc.bank_account:
+		gl_account = frappe.db.get_value("Bank Account", doc.bank_account, "account")
+		if gl_account:
+			currency = frappe.db.get_value("Account", gl_account, "account_currency") or ""
+	if not currency and doc.company:
+		currency = frappe.db.get_value("Company", doc.company, "default_currency") or ""
+	if not currency:
+		currency = "LKR"
+
+	for txn in transactions:
+		txn_date = txn.get("date")
+		if txn_date:
+			date_str = txn_date.strftime("%Y-%m-%d") if hasattr(txn_date, "strftime") else str(txn_date)
+		else:
+			date_str = ""
+
+		deposit = txn.get("deposit") or ""
+		withdrawal = txn.get("withdrawal") or ""
+		description = txn.get("description") or ""
+		reference = txn.get("reference_number") or ""
+
+		writer.writerow([date_str, deposit, withdrawal, description, reference, doc.bank_account, currency])
+
+	csv_content = csv_buffer.getvalue().encode("utf-8")
+	csv_buffer.close()
+
+	filename = f"{frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')}_converted_pdf.csv"
+	saved_file = save_file(filename, csv_content, doc.doctype, doc.name, is_private=True, df="import_file")
+
+	doc.db_set("import_file", saved_file.file_url)
+
+	return saved_file.file_url
+
+
 @frappe.whitelist()
 def get_preview_from_template(
 	data_import: str, import_file: str | None = None, google_sheets_url: str | None = None
@@ -321,12 +377,17 @@ def start_import(data_import, bank_account, import_file_path, google_sheets_url,
 
 def update_mapping_db(bank, template_options):
 	"""Update bank transaction mapping database with template options."""
+	if not template_options or not bank:
+		return
+
 	bank = frappe.get_doc("Bank", bank)
 	for d in bank.bank_transaction_mapping:
 		d.delete()
 
-	for d in frappe.parse_json(template_options)["column_to_field_map"].items():
-		bank.append("bank_transaction_mapping", {"bank_transaction_field": d[1], "file_field": d[0]})
+	parsed_opts = frappe.parse_json(template_options)
+	if parsed_opts and isinstance(parsed_opts, dict) and "column_to_field_map" in parsed_opts:
+		for d in parsed_opts["column_to_field_map"].items():
+			bank.append("bank_transaction_mapping", {"bank_transaction_field": d[1], "file_field": d[0]})
 
 	bank.save()
 

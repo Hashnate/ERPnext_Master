@@ -71,7 +71,7 @@ frappe.ui.form.on("Bank Statement Import", {
 
 		frm.get_field("import_file").df.options = {
 			restrictions: {
-				allowed_file_types: [".csv", ".xls", ".xlsx", ".TXT", ".txt"],
+				allowed_file_types: [".csv", ".xls", ".xlsx", ".TXT", ".txt", ".pdf", ".PDF"],
 			},
 		};
 
@@ -320,6 +320,24 @@ frappe.ui.form.on("Bank Statement Import", {
 							args: {
 								data_import: frm.doc.name,
 								mt940_file_path: frm.doc.import_file,
+							},
+						})
+						.then((r) => {
+							const file_url = r.message;
+							frm.set_value("import_file", file_url);
+							frm.save();
+						});
+				}
+			},
+			// Convert PDF to CSV if .pdf file
+			() => {
+				if (frm.doc.import_file && frm.doc.import_file.toLowerCase().endsWith(".pdf")) {
+					return frm
+						.call({
+							method: "convert_pdf_to_csv",
+							args: {
+								data_import: frm.doc.name,
+								pdf_file_path: frm.doc.import_file,
 							},
 						})
 						.then((r) => {
