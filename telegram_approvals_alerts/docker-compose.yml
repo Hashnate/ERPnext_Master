@@ -1,0 +1,68 @@
+version: '3.8'
+
+# ==============================================================================
+# Docker Compose: ERPNext Testing & Staging Environment
+# Supporting Services: MariaDB (10.6), Redis (Cache & Queue), App Container
+# ==============================================================================
+
+services:
+  mariadb:
+    image: mariadb:10.6
+    container_name: erpnext_mariadb
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --skip-character-set-client-handshake
+      - --skip-innodb-read-only-compressed
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-frappe}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-frappe}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis-cache:
+    image: redis:7-alpine
+    container_name: erpnext_redis_cache
+    restart: unless-stopped
+    ports:
+      - "13000:6379"
+
+  redis-queue:
+    image: redis:7-alpine
+    container_name: erpnext_redis_queue
+    restart: unless-stopped
+    ports:
+      - "11000:6379"
+
+  telegram-app-runner:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: telegram_approvals_app
+    depends_on:
+      mariadb:
+        condition: service_healthy
+      redis-cache:
+        condition: service_started
+      redis-queue:
+        condition: service_started
+    environment:
+      - CI=true
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_OWNER_CHAT_ID=${TELEGRAM_OWNER_CHAT_ID:-}
+      - TELEGRAM_ACCOUNTS_CHAT_ID=${TELEGRAM_ACCOUNTS_CHAT_ID:-}
+      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-frappe}
+    volumes:
+      - .:/app
+    command: pytest -v --tb=short
+
+volumes:
+  mariadb_data:

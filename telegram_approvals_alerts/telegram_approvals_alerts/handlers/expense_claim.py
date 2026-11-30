@@ -136,7 +136,8 @@ def send_expense_approval_notification(doc):
                 details_html=details_html,
             )
 
-        doc.flags.telegram_notified = True
+        if hasattr(doc, "flags") and doc.flags is not None:
+            doc.flags.telegram_notified = True
 
     except Exception as e:
         logger.error("Error sending Expense approval notification: %s", e)

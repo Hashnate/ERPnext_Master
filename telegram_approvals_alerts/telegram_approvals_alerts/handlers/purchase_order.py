@@ -83,7 +83,8 @@ def on_purchase_order_insert(doc, method=None):
 def on_purchase_order_update(doc, method=None):
     """Triggered on Purchase Order update if still in draft."""
     # Only notify if draft and not already notified in this request
-    if getattr(doc, "docstatus", 0) == 0 and not getattr(doc.flags, "telegram_notified", False):
+    flags = getattr(doc, "flags", None)
+    if getattr(doc, "docstatus", 0) == 0 and not getattr(flags, "telegram_notified", False):
         send_po_approval_notification(doc)
 
 
@@ -142,7 +143,8 @@ def send_po_approval_notification(doc):
                 details_html=details_html,
             )
 
-        doc.flags.telegram_notified = True
+        if hasattr(doc, "flags") and doc.flags is not None:
+            doc.flags.telegram_notified = True
 
     except Exception as e:
         logger.error("Error sending PO approval notification: %s", e)

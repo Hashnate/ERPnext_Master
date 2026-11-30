@@ -92,12 +92,13 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
     from telegram_approvals_alerts.services.telegram_service import log_telegram_event
 
     callback_id = callback_query.get("id")
-    from_user = callback_query.get("from", {})
+    from_user = callback_query.get("from") or {}
     from_id = str(from_user.get("id"))
     username = from_user.get("username", "")
     raw_data = callback_query.get("data", "")
-    message = callback_query.get("message", {})
-    chat_id = message.get("chat", {}).get("id")
+    message = callback_query.get("message") or {}
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
     message_id = message.get("message_id")
     original_text = message.get("text", "")
 
@@ -203,10 +204,10 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
 
 def handle_text_message(message: Dict[str, Any], client) -> Dict[str, Any]:
     """Handle incoming text commands like /start, /status, /help."""
-    chat = message.get("chat", {})
+    chat = message.get("chat") or {}
     chat_id = chat.get("id")
     text = (message.get("text") or "").strip()
-    from_user = message.get("from", {})
+    from_user = message.get("from") or {}
     first_name = from_user.get("first_name", "User")
 
     if not chat_id:
@@ -323,11 +324,11 @@ def telegram_webhook():
     client = TelegramBotClient()
 
     # 3. Route Callback Query (Buttons) vs Message
-    if "callback_query" in update_data:
+    if update_data.get("callback_query"):
         result = handle_callback_query(update_data["callback_query"], client)
         return {"status": "ok", "result": result}
 
-    elif "message" in update_data:
+    elif update_data.get("message"):
         result = handle_text_message(update_data["message"], client)
         return {"status": "ok", "result": result}
 

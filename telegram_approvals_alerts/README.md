@@ -152,13 +152,25 @@ bench restart
 ## 🧪 4. Testing
 
 ### Running the Test Suite Locally
-All 70 unit and mock tests run under standard Python and pytest:
+All 84 unit, A/B comparative, and regression tests run under standard Python and pytest:
 ```bash
 cd telegram_approvals_alerts
 python -m pytest -v
 ```
 
-See [TEST_REPORT.md](TEST_REPORT.md) for detailed test execution breakdown, coverage metrics, and bug resolution logs.
+### Running Tests in Docker (Recommended for Testing & QA)
+Run the entire 84-test suite inside a clean, isolated Linux container:
+```bash
+docker compose -f docker-compose.test.yml up --build
+```
+Or directly with the Docker CLI:
+```bash
+docker build -f Dockerfile.test -t telegram_approvals_test .
+docker run --rm telegram_approvals_test
+```
+For detailed Docker deployment, environment configuration, and staging instructions, refer to **[DOCKER_GUIDE.md](DOCKER_GUIDE.md)**.
+
+See **[TEST_REPORT.md](TEST_REPORT.md)** and **[TEST_SUMMARY.md](TEST_SUMMARY.md)** for detailed test breakdown, A/B matrices, and bug resolution logs.
 
 ### Running Tests in Frappe Bench
 ```bash

@@ -184,11 +184,20 @@ def send_daily_summary():
             filters={"role": "System Manager", "parenttype": "User"},
             fields=["parent"],
         )
-        emails = [
-            sm.get("parent")
-            for sm in system_managers
-            if sm.get("parent") and "@" in sm.get("parent")
-        ]
+        emails = []
+        for sm in system_managers:
+            parent = sm.get("parent")
+            if not parent:
+                continue
+            if "@" in parent:
+                emails.append(parent)
+            else:
+                try:
+                    user_email = frappe.db.get_value("User", parent, "email")
+                    if user_email and "@" in user_email:
+                        emails.append(user_email)
+                except Exception:
+                    pass
         if emails:
             email_subject = f"Daily Business Summary - {today_str}"
             email_body = text.replace("\n", "<br>")

@@ -141,7 +141,8 @@ def send_leave_approval_notification(doc):
                 details_html=details_html,
             )
 
-        doc.flags.telegram_notified = True
+        if hasattr(doc, "flags") and doc.flags is not None:
+            doc.flags.telegram_notified = True
 
     except Exception as e:
         logger.error("Error sending Leave approval notification: %s", e)

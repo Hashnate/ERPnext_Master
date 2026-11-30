@@ -39,8 +39,8 @@ def get_mapped_telegram_user(telegram_chat_id: str) -> Optional[Dict[str, Any]]:
             erp_user = user_record.get("user")
             if erp_user:
                 user_enabled = frappe.db.get_value("User", erp_user, "enabled")
-                if user_enabled in (0, "0", False):
-                    logger.warning("Mapped ERPNext user %s is disabled in User doctype.", erp_user)
+                if user_enabled is None or user_enabled in (0, "0", False):
+                    logger.warning("Mapped ERPNext user %s is disabled or missing in User doctype.", erp_user)
                     return None
             return user_record
         return None
@@ -150,8 +150,10 @@ def check_duplicate_or_terminal_state(doc, doctype: str) -> Tuple[bool, str]:
 
     elif doctype == "Expense Claim":
         current_status = getattr(doc, "approval_status", "Draft")
-        if current_status in ("Approved", "Rejected", "Cancelled"):
-            return True, f"Expense Claim {doc.name} has already been {current_status.lower()}."
+        doc_main_status = getattr(doc, "status", None)
+        if current_status in ("Approved", "Rejected", "Cancelled") or doc_main_status in ("Rejected", "Cancelled"):
+            effective_status = current_status if current_status in ("Approved", "Rejected", "Cancelled") else doc_main_status
+            return True, f"Expense Claim {doc.name} has already been {effective_status.lower()}."
 
     elif doctype == "Purchase Order":
         current_status = getattr(doc, "status", "Draft")
@@ -361,10 +363,11 @@ def process_approval_action(
         # 8. Record audit comment on document
         action_label = "Approved" if action == "approve" else "Rejected"
         timestamp_str = frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M:%S")
+        tg_user_display = f"@{telegram_username}" if telegram_username else "N/A"
         comment_text = (
             f"<b>{action_label} via Telegram</b><br>"
             f"ERPNext User: {erp_user}<br>"
-            f"Telegram User: @{telegram_username or 'N/A'} (ID: {telegram_chat_id})<br>"
+            f"Telegram User: {tg_user_display} (ID: {telegram_chat_id})<br>"
             f"Timestamp: {timestamp_str}"
         )
         try:

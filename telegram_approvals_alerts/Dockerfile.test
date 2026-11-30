@@ -1,0 +1,35 @@
+# ==============================================================================
+# Lightweight Linux Test Runner for telegram_approvals_alerts
+# Executes the full 84-test unit and A/B comparative test suite
+# ==============================================================================
+
+FROM python:3.11-slim-bookworm
+
+LABEL maintainer="Telegram Approvals Team"
+LABEL description="Automated Unit and A/B Test Runner for telegram_approvals_alerts ERPNext App"
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# Install minimal system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python testing dependencies
+COPY pyproject.toml /app/
+RUN pip install --upgrade pip && \
+    pip install "flit_core>=3.4,<4" requests pytest pytest-json-report
+
+# Copy the entire custom app source code and tests
+COPY . /app/
+
+# Set Python path to ensure module discovery
+ENV PYTHONPATH=/app
+
+# Default command: execute pytest with verbose terminal output and JUnit XML report
+CMD ["pytest", "-v", "--tb=short", "--color=yes"]

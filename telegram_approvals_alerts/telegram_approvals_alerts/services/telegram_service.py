@@ -40,9 +40,11 @@ def get_bot_token(settings=None) -> Optional[str]:
         pass
 
     if not token and hasattr(settings, "bot_token"):
-        token = settings.bot_token
+        val = settings.bot_token
+        if isinstance(val, str):
+            token = val
 
-    return token.strip() if token else None
+    return token.strip() if (token and isinstance(token, str)) else None
 
 
 def get_webhook_secret(settings=None) -> Optional[str]:
@@ -55,14 +57,18 @@ def get_webhook_secret(settings=None) -> Optional[str]:
     secret = None
     try:
         if hasattr(settings, "get_password"):
-            secret = settings.get_password("webhook_secret")
+            pw = settings.get_password("webhook_secret")
+            if isinstance(pw, str):
+                secret = pw
     except Exception:
         pass
 
     if not secret and hasattr(settings, "webhook_secret"):
-        secret = settings.webhook_secret
+        val = settings.webhook_secret
+        if isinstance(val, str):
+            secret = val
 
-    return secret.strip() if secret else None
+    return secret.strip() if (secret and isinstance(secret, str)) else None
 
 
 def sanitize_payload(payload: Any) -> Any:

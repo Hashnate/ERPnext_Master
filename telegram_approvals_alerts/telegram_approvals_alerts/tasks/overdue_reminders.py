@@ -146,9 +146,21 @@ def send_overdue_invoice_reminders():
             filters={"role": ["in", ["Accounts Manager", "Accounts User"]], "parenttype": "User"},
             fields=["parent"],
         )
-        email_list = list({
-            u.get("parent") for u in accounts_users if u.get("parent") and "@" in u.get("parent")
-        })
+        email_set = set()
+        for u in accounts_users:
+            parent = u.get("parent")
+            if not parent:
+                continue
+            if "@" in parent:
+                email_set.add(parent)
+            else:
+                try:
+                    user_email = frappe.db.get_value("User", parent, "email")
+                    if user_email and "@" in user_email:
+                        email_set.add(user_email)
+                except Exception:
+                    pass
+        email_list = list(email_set)
 
         if email_list:
             send_email_notification(
