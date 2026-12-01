@@ -50,3 +50,9 @@ class SriLankaPayrollSettings(Document):
 				frappe.throw(_("Row #{0}: Tax Rate cannot be negative.").format(slab.idx))
 			if idx > 0 and flt(slabs[idx - 1].to_amount) == 0:
 				frappe.throw(_("Only the highest APIT slab can have To Amount set to 0 (open-ended)."))
+			if idx > 0 and flt(slabs[idx - 1].to_amount) > flt(slab.from_amount):
+				frappe.throw(
+					_("Row #{0}: From Amount ({1}) overlaps with the previous slab's To Amount ({2}).").format(
+						slab.idx, flt(slab.from_amount), flt(slabs[idx - 1].to_amount)
+					)
+				)

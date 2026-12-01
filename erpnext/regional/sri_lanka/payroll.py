@@ -250,12 +250,17 @@ def apply_sri_lanka_payroll_deductions(doc, method=None):
 			{"from_amount": s.from_amount, "to_amount": s.to_amount, "tax_rate": s.tax_rate}
 			for s in (settings.get("apit_slabs") or [])
 		]
+		non_res_rate = (
+			flt(settings.non_resident_apit_rate)
+			if settings.non_resident_apit_rate is not None
+			else DEFAULT_NON_RESIDENT_APIT_RATE
+		)
 		apit = calculate_apit_with_lump_sum(
 			regular_monthly_income=regular_taxable,
 			lump_sum_amount=lump_sum,
 			tax_slabs=slabs or None,
 			is_non_resident=is_non_resident,
-			non_resident_rate=flt(settings.non_resident_apit_rate or DEFAULT_NON_RESIDENT_APIT_RATE),
+			non_resident_rate=non_res_rate,
 		)
 		doc.apit_tax_amount = apit.total_tax
 		_upsert_deduction_row(doc, settings.apit_component, apit.total_tax)
@@ -292,7 +297,11 @@ def _extract_apit_settings(settings) -> tuple[list[dict] | None, float]:
 		{"from_amount": s.from_amount, "to_amount": s.to_amount, "tax_rate": s.tax_rate}
 		for s in (settings.get("apit_slabs") or [])
 	]
-	non_res_rate = flt(settings.non_resident_apit_rate or DEFAULT_NON_RESIDENT_APIT_RATE)
+	non_res_rate = (
+		flt(settings.non_resident_apit_rate)
+		if settings.non_resident_apit_rate is not None
+		else DEFAULT_NON_RESIDENT_APIT_RATE
+	)
 	return (slabs or None), non_res_rate
 
 
@@ -458,10 +467,14 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 	if _has_hrms_salary_slip():
 		has_column = getattr(frappe.db, "has_column", None)
 		slip_fields = ["employee", "employee_name", "gross_pay"]
-		if not callable(has_column) or has_column("Salary Slip", "epf_liable_earnings"):
-			slip_fields.append("epf_liable_earnings")
-		if not callable(has_column) or has_column("Salary Slip", "apit_tax_amount"):
-			slip_fields.append("apit_tax_amount")
+		for optional_col in (
+			"epf_liable_earnings",
+			"epf_employer_contribution",
+			"etf_employer_contribution",
+			"apit_tax_amount",
+		):
+			if not callable(has_column) or has_column("Salary Slip", optional_col):
+				slip_fields.append(optional_col)
 
 		slips = frappe.get_all(
 			"Salary Slip",
@@ -488,6 +501,11 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 				epf_employer_rate=er_rate,
 				etf_employer_rate=etf_rate,
 			)
+			stored_epf_er = slip.get("epf_employer_contribution")
+			stored_etf_er = slip.get("etf_employer_contribution")
+			epf_employer_amt = flt(stored_epf_er, 2) if stored_epf_er is not None else epf_etf.epf_employer
+			etf_employer_amt = flt(stored_etf_er, 2) if stored_etf_er is not None else epf_etf.etf_employer
+			epf_total_amt = flt(epf_etf.epf_employee + epf_employer_amt, 2)
 			is_non_res = bool(emp.get("is_non_resident_for_apit"))
 			raw_apit = slip.get("apit_tax_amount")
 			apit_amt = flt(raw_apit)
@@ -508,9 +526,9 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 					"gross_pay": flt(slip.gross_pay, 2),
 					"liable_earnings": epf_etf.liable_earnings,
 					"epf_employee": epf_etf.epf_employee,
-					"epf_employer": epf_etf.epf_employer,
-					"epf_total": epf_etf.epf_total,
-					"etf_employer": epf_etf.etf_employer,
+					"epf_employer": epf_employer_amt,
+					"epf_total": epf_total_amt,
+					"etf_employer": etf_employer_amt,
 					"apit_tax_amount": apit_amt,
 					"currency": currency,
 				}
@@ -536,10 +554,14 @@ def _get_lump_sum_earnings(doc) -> float:
 
 
 def _upsert_deduction_row(doc, component_name: str, amount: float):
-	for row in doc.get("deductions") or []:
+	deductions = doc.get("deductions") or []
+	if flt(amount) <= 0:
+		doc.set("deductions", [row for row in deductions if row.salary_component != component_name])
+		return
+
+	for row in deductions:
 		if row.salary_component == component_name:
 			row.amount = amount
 			return
 
-	if amount > 0:
-		doc.append("deductions", {"salary_component": component_name, "amount": amount})
+	doc.append("deductions", {"salary_component": component_name, "amount": amount})

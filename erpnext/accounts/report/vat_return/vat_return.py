@@ -89,15 +89,24 @@ def _fetch_invoice_rows(doctype: str, filters: frappe._dict, vat_accounts: dict)
 		fields=item_fields,
 	)
 
+	item_tax_totals: dict[str, float] = {}
+	for item in items:
+		item_tax_totals[item.parent] = item_tax_totals.get(item.parent, 0.0) + flt(item.get("tax_amount"))
+
+	unallocated_tax_by_invoice: dict[str, float] = {}
+	for parent, total_tax in tax_by_invoice.items():
+		remaining = flt(total_tax) - item_tax_totals.get(parent, 0.0)
+		if abs(remaining) > 1e-6:
+			unallocated_tax_by_invoice[parent] = remaining
+
 	rows = []
 	for item in items:
 		inv = invoice_map[item.parent]
 		is_exempt = item.get("is_exempt") or 0
 		is_zero_rated = item.get("is_zero_rated") or 0
 		vat_amt = flt(item.get("tax_amount"))
-		if not vat_amt and not is_exempt and not is_zero_rated and item.parent in tax_by_invoice:
-			vat_amt = tax_by_invoice[item.parent]
-			tax_by_invoice[item.parent] = 0.0
+		if not vat_amt and not is_exempt and not is_zero_rated and item.parent in unallocated_tax_by_invoice:
+			vat_amt = unallocated_tax_by_invoice.pop(item.parent)
 		rows.append(
 			{
 				"net_amount": flt(item.base_net_amount),
