@@ -6,6 +6,7 @@
  "field_order": [
   "bot_config_section",
   "enabled",
+  "mock_mode",
   "bot_token",
   "bot_username",
   "column_break_1",
@@ -36,6 +37,13 @@
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enable Telegram Integration"
+  },
+  {
+   "default": "0",
+   "description": "Simulate Telegram messages and button callbacks locally without requiring a real Bot Token or Chat ID.",
+   "fieldname": "mock_mode",
+   "fieldtype": "Check",
+   "label": "Enable Mock Telegram API Mode"
   },
   {
    "description": "Encrypted Bot Token provided by @BotFather",

@@ -132,6 +132,18 @@ def send_overdue_invoice_reminders():
         if owner_chat:
             internal_recipients.add(str(owner_chat).strip())
 
+        if not internal_recipients:
+            from telegram_approvals_alerts.services.telegram_service import is_mock_mode_enabled
+
+            if is_mock_mode_enabled(settings):
+                from telegram_approvals_alerts.services.mock_telegram_client import (
+                    DEFAULT_MOCK_ACCOUNTS_CHAT_ID,
+                    DEFAULT_MOCK_OWNER_CHAT_ID,
+                )
+
+                internal_recipients.add(DEFAULT_MOCK_ACCOUNTS_CHAT_ID)
+                internal_recipients.add(DEFAULT_MOCK_OWNER_CHAT_ID)
+
         for chat_id in internal_recipients:
             client.send_message(
                 chat_id=chat_id,

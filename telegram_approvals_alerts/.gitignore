@@ -4,6 +4,8 @@ __pycache__/
 .DS_Store
 *.swp
 *.log
+*.jsonl
+logs/
 .pytest_cache/
 .env
 .env.local

@@ -5,6 +5,7 @@ Handles all outbound interactions with the Telegram Bot API.
 
 import json
 import logging
+import os
 import ssl
 import urllib.error
 import urllib.request
@@ -13,6 +14,27 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
+
+
+def is_mock_mode_enabled(settings=None) -> bool:
+    """
+    Determine whether Mock Telegram API Mode is active.
+    Checks TELEGRAM_MOCK_MODE env var first, then Telegram Settings.mock_mode.
+    Uses exact value checks so unconfigured MagicMock objects do not trigger mock mode.
+    """
+    env_val = os.environ.get("TELEGRAM_MOCK_MODE", "").strip().lower()
+    if env_val in ("1", "true", "yes", "on"):
+        return True
+    if env_val in ("0", "false", "no", "off"):
+        return False
+
+    if settings is None:
+        settings = get_telegram_settings()
+    if settings is not None:
+        setting_val = getattr(settings, "mock_mode", 0)
+        if setting_val in (1, True, "1", "true", "True"):
+            return True
+    return False
 
 
 def get_telegram_settings():
@@ -78,7 +100,8 @@ def sanitize_payload(payload: Any) -> Any:
     if isinstance(payload, dict):
         sanitized = {}
         for k, v in payload.items():
-            if any(s in k.lower() for s in ("token", "secret", "password", "key")):
+            kl = k.lower()
+            if kl != "inline_keyboard" and any(s in kl for s in ("token", "secret", "password", "key")):
                 sanitized[k] = "******"
             elif isinstance(v, (dict, list)):
                 sanitized[k] = sanitize_payload(v)
@@ -134,21 +157,50 @@ def log_telegram_event(
 
 
 class TelegramBotClient:
-    """Client for Telegram Bot API communication."""
+    """
+    Client for Telegram Bot API communication.
+    Supports both Real Telegram Bot API (production) and Mock Telegram API Mode (offline/testing).
+    """
 
-    def __init__(self, token: Optional[str] = None, timeout: int = 10):
-        self.token = token or get_bot_token()
+    def __init__(
+        self,
+        token: Optional[str] = None,
+        timeout: int = 10,
+        mock_mode: Optional[bool] = None,
+        mock_client: Optional[Any] = None,
+    ):
+        self.mock_mode = is_mock_mode_enabled() if mock_mode is None else bool(mock_mode)
         self.timeout = timeout
+        if self.mock_mode:
+            from telegram_approvals_alerts.services.mock_telegram_client import (
+                DEFAULT_MOCK_TOKEN,
+                get_shared_mock_client,
+            )
+
+            self._mock_client = mock_client or get_shared_mock_client()
+            self.token = token or DEFAULT_MOCK_TOKEN
+        else:
+            self._mock_client = None
+            self.token = token or get_bot_token()
+
+    @property
+    def is_mock(self) -> bool:
+        return bool(self.mock_mode)
 
     @property
     def is_configured(self) -> bool:
+        if self.mock_mode:
+            return True
         return bool(self.token)
 
     def _call_api(self, method: str, data: Optional[Dict[str, Any]] = None) -> Tuple[bool, Dict[str, Any]]:
         """
-        Execute an HTTP POST call to Telegram Bot API.
+        Execute an HTTP POST call to Telegram Bot API (or delegate to Mock client).
         Returns (success: bool, result_or_error_dict).
         """
+        if self.mock_mode and self._mock_client is not None:
+            return self._mock_client._call_api(method, data)
+
         if not self.is_configured:
             return False, {"error": "Telegram Bot Token is not configured."}
 
@@ -185,7 +237,7 @@ class TelegramBotClient:
 
     def send_message(
         self,
-        chat_id: str,
+        chat_id: Optional[str],
         text: str,
         reply_markup: Optional[Dict[str, Any]] = None,
         parse_mode: str = "HTML",
@@ -194,6 +246,17 @@ class TelegramBotClient:
         reference_name: Optional[str] = None,
     ) -> Tuple[bool, Dict[str, Any]]:
         """Send a text message with optional inline keyboard buttons."""
+        if self.mock_mode and self._mock_client is not None:
+            return self._mock_client.send_message(
+                chat_id=chat_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+                disable_web_page_preview=disable_web_page_preview,
+                reference_doctype=reference_doctype,
+                reference_name=reference_name,
+            )
+
         settings = get_telegram_settings()
         if settings and hasattr(settings, "enabled") and not settings.enabled:
             logger.info("Telegram integration is disabled in Telegram Settings.")
@@ -231,6 +294,13 @@ class TelegramBotClient:
         show_alert: bool = False,
     ) -> Tuple[bool, Dict[str, Any]]:
         """Acknowledge a Telegram callback query."""
+        if self.mock_mode and self._mock_client is not None:
+            return self._mock_client.answer_callback_query(
+                callback_query_id=callback_query_id,
+                text=text,
+                show_alert=show_alert,
+            )
+
         payload: Dict[str, Any] = {"callback_query_id": callback_query_id}
         if text:
             payload["text"] = text
@@ -248,6 +318,15 @@ class TelegramBotClient:
         parse_mode: str = "HTML",
     ) -> Tuple[bool, Dict[str, Any]]:
         """Edit an existing message, commonly to remove buttons after decision."""
+        if self.mock_mode and self._mock_client is not None:
+            return self._mock_client.edit_message_text(
+                chat_id=chat_id,
+                message_id=message_id,
+                text=text,
+                reply_markup=reply_markup,
+                parse_mode=parse_mode,
+            )
+
         payload = {
             "chat_id": str(chat_id),
             "message_id": message_id,
@@ -259,6 +338,21 @@ class TelegramBotClient:
 
         success, result = self._call_api("editMessageText", payload)
         return success, result
+
+
+def get_telegram_client(
+    token: Optional[str] = None,
+    timeout: int = 10,
+    mock_mode: Optional[bool] = None,
+    mock_client: Optional[Any] = None,
+):
+    """Factory returning TelegramBotClient configured for Real or Mock Telegram API Mode."""
+    return TelegramBotClient(
+        token=token,
+        timeout=timeout,
+        mock_mode=mock_mode,
+        mock_client=mock_client,
+    )
 
 
 def build_approval_keyboard(doctype: str, docname: str) -> Dict[str, Any]:

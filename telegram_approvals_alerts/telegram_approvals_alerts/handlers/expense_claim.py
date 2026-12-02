@@ -93,15 +93,28 @@ def send_expense_approval_notification(doc):
 
         assigned_approver = getattr(doc, "expense_approver", None)
         approvers = get_expense_approver_recipients(assigned_approver)
-        if not approvers:
+        from telegram_approvals_alerts.services.telegram_service import (
+            TelegramBotClient,
+            build_approval_keyboard,
+            is_mock_mode_enabled,
+        )
+
+        mock_enabled = is_mock_mode_enabled(settings)
+        if not approvers and mock_enabled:
+            from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
+            fallback_user = assigned_approver or "mock_expense_approver@example.local"
+            approvers = [
+                {
+                    "user": fallback_user,
+                    "telegram_chat_id": generate_virtual_chat_id(str(fallback_user)),
+                    "telegram_username": "mock_expense_approver",
+                }
+            ]
+        elif not approvers:
             logger.info("No active Expense approvers mapped for Telegram notification.")
             return
 
         from telegram_approvals_alerts.services.email_service import send_approval_request_email
-        from telegram_approvals_alerts.services.telegram_service import (
-            TelegramBotClient,
-            build_approval_keyboard,
-        )
 
         client = TelegramBotClient()
         keyboard = build_approval_keyboard("Expense Claim", doc.name)
@@ -110,6 +123,9 @@ def send_expense_approval_notification(doc):
         email_recipients = []
         for approver in approvers:
             chat_id = approver.get("telegram_chat_id")
+            if not chat_id and mock_enabled:
+                from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
+                chat_id = generate_virtual_chat_id(approver.get("user") or doc.name)
             if chat_id:
                 client.send_message(
                     chat_id=chat_id,

@@ -139,6 +139,19 @@ def get_summary_recipients() -> List[str]:
     except Exception as e:
         logger.error("Error querying summary recipients: %s", e)
 
+    if not recipients:
+        try:
+            from telegram_approvals_alerts.services.telegram_service import is_mock_mode_enabled
+
+            if is_mock_mode_enabled():
+                from telegram_approvals_alerts.services.mock_telegram_client import (
+                    DEFAULT_MOCK_OWNER_CHAT_ID,
+                )
+
+                recipients.add(DEFAULT_MOCK_OWNER_CHAT_ID)
+        except Exception:
+            pass
+
     return list(recipients)
 
 

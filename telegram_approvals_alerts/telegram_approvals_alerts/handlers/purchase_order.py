@@ -99,15 +99,27 @@ def send_po_approval_notification(doc):
             return
 
         approvers = get_po_approver_recipients()
-        if not approvers:
+        from telegram_approvals_alerts.services.telegram_service import (
+            TelegramBotClient,
+            build_approval_keyboard,
+            is_mock_mode_enabled,
+        )
+
+        mock_enabled = is_mock_mode_enabled(settings)
+        if not approvers and mock_enabled:
+            from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
+            approvers = [
+                {
+                    "user": "mock_po_approver@example.local",
+                    "telegram_chat_id": generate_virtual_chat_id("mock_po_approver@example.local"),
+                    "telegram_username": "mock_po_approver",
+                }
+            ]
+        elif not approvers:
             logger.info("No active PO approvers mapped for Telegram notification.")
             return
 
         from telegram_approvals_alerts.services.email_service import send_approval_request_email
-        from telegram_approvals_alerts.services.telegram_service import (
-            TelegramBotClient,
-            build_approval_keyboard,
-        )
 
         client = TelegramBotClient()
         keyboard = build_approval_keyboard("Purchase Order", doc.name)
@@ -116,6 +128,9 @@ def send_po_approval_notification(doc):
         email_recipients = []
         for approver in approvers:
             chat_id = approver.get("telegram_chat_id")
+            if not chat_id and mock_enabled:
+                from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
+                chat_id = generate_virtual_chat_id(approver.get("user") or doc.name)
             if chat_id:
                 client.send_message(
                     chat_id=chat_id,

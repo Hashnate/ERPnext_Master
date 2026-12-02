@@ -47,11 +47,43 @@ def send_email_notification(
         )
 
         logger.info("Email queued successfully for: %s with subject: %s", recipients, subject)
+        try:
+            from telegram_approvals_alerts.services.telegram_service import is_mock_mode_enabled
+
+            if is_mock_mode_enabled():
+                from telegram_approvals_alerts.services.mock_telegram_client import get_shared_mock_client
+
+                get_shared_mock_client().record_mock_email(
+                    recipients=recipients,
+                    subject=subject,
+                    message=message,
+                    reference_doctype=reference_doctype,
+                    reference_name=reference_name,
+                    status="Sent (Mocked)",
+                )
+        except Exception:
+            pass
         return True, "Email successfully queued via Frappe Mail Queue."
 
     except Exception as e:
         error_msg = f"Failed to send email via Frappe sendmail: {str(e)}"
         logger.error(error_msg)
+        try:
+            from telegram_approvals_alerts.services.telegram_service import is_mock_mode_enabled
+
+            if is_mock_mode_enabled():
+                from telegram_approvals_alerts.services.mock_telegram_client import get_shared_mock_client
+
+                get_shared_mock_client().record_mock_email(
+                    recipients=recipients,
+                    subject=subject,
+                    message=message,
+                    reference_doctype=reference_doctype,
+                    reference_name=reference_name,
+                    status=f"Failed (Mocked): {e}",
+                )
+        except Exception:
+            pass
         try:
             import frappe
             frappe.log_error(error_msg, "Telegram Approvals Email Service")
