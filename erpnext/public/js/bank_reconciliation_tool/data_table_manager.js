@@ -17,15 +17,21 @@ erpnext.accounts.bank_reconciliation.DataTableManager = class DataTableManager {
 
 	make_dt() {
 		const me = this;
+		const from_date = this.filter_by_reference_date
+			? this.from_reference_date
+			: this.bank_statement_from_date;
+		const to_date = this.filter_by_reference_date
+			? this.to_reference_date
+			: this.bank_statement_to_date;
 		frappe.call({
 			method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_bank_transactions",
 			args: {
 				bank_account: this.bank_account,
-				from_date: this.bank_statement_from_date,
-				to_date: this.bank_statement_to_date,
+				from_date: from_date,
+				to_date: to_date,
 			},
 			callback: function (response) {
-				me.format_data(response.message);
+				me.format_data(response.message || []);
 				me.get_dt_columns();
 				me.get_datatable();
 				me.set_listeners();
@@ -187,16 +193,20 @@ erpnext.accounts.bank_reconciliation.DataTableManager = class DataTableManager {
 	}
 
 	get_cleared_balance() {
-		if (this.bank_account && this.bank_statement_to_date) {
+		const till_date = this.filter_by_reference_date
+			? this.to_reference_date || frappe.datetime.get_today()
+			: this.bank_statement_to_date;
+		if (this.bank_account && till_date) {
 			return frappe.call({
 				method: "erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.get_account_balance",
 				args: {
 					bank_account: this.bank_account,
-					till_date: this.bank_statement_to_date,
+					till_date: till_date,
 					company: this.company,
 				},
 				callback: (response) => (this.cleared_balance = response.message),
 			});
 		}
+		return Promise.resolve();
 	}
 };

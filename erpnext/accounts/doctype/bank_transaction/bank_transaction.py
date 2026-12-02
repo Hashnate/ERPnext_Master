@@ -7,7 +7,7 @@ from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
 from frappe.query_builder import Tuple
 from frappe.query_builder.functions import Abs, Max, Sum
-from frappe.utils import flt, getdate
+from frappe.utils import cstr, flt, getdate
 
 
 # nosemgrep: frappe-semgrep-rules.rules.frappe-modifying-but-not-comitting-other-method -- set_status uses db_set once submitted or cancelled
@@ -63,6 +63,44 @@ class BankTransaction(Document):
 		self.validate_included_fee()
 		self.validate_duplicate_references()
 		self.validate_currency()
+		if frappe.flags.in_import:
+			self.validate_import_row()
+
+	def validate_import_row(self):
+		"""Reject invalid, conflicting, zero, or duplicate rows during Bank Statement Import."""
+		invalid_sigs = getattr(frappe.flags, "bsi_invalid_amount_signatures", None) or set()
+		sig = (cstr(self.date).strip(), cstr(self.description).strip(), cstr(self.reference_number).strip())
+		if sig in invalid_sigs:
+			frappe.throw(_("Invalid non-numeric amount in imported bank statement row."))
+
+		deposit = flt(self.deposit)
+		withdrawal = flt(self.withdrawal)
+		if deposit < 0 or withdrawal < 0:
+			frappe.throw(_("Deposit and Withdrawal amounts cannot be negative."))
+		if deposit > 0 and withdrawal > 0:
+			frappe.throw(_("Only one of Deposit or Withdrawal can be greater than zero."))
+		if deposit == 0 and withdrawal == 0:
+			frappe.throw(_("Either Deposit or Withdrawal must be greater than zero."))
+
+		if self.bank_account and self.date:
+			filters = {
+				"bank_account": self.bank_account,
+				"docstatus": 1,
+				"date": self.date,
+				"deposit": deposit,
+				"withdrawal": withdrawal,
+				"name": ["!=", self.name or ""],
+			}
+			if self.reference_number:
+				filters["reference_number"] = self.reference_number
+			elif self.description:
+				filters["description"] = self.description
+				filters["reference_number"] = ["in", ["", None]]
+			else:
+				return
+
+			if existing := frappe.db.get_value("Bank Transaction", filters, "name"):
+				frappe.throw(_("Duplicate Bank Transaction already exists: {0}").format(existing))
 
 	def validate_currency(self):
 		"""

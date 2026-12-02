@@ -1130,8 +1130,9 @@ def auto_reconcile_vouchers(
 				to_reference_date=to_reference_date,
 			)
 		frappe.msgprint(_("Auto Reconciliation has started in the background"))
+		return None
 	else:
-		start_auto_reconcile(
+		return start_auto_reconcile(
 			bank_transactions,
 			from_date,
 			to_date,
@@ -1139,6 +1140,127 @@ def auto_reconcile_vouchers(
 			from_reference_date,
 			to_reference_date,
 		)
+
+
+def _run_rule_based_reconciliation(
+	remaining_transactions,
+	from_date=None,
+	to_date=None,
+	filter_by_reference_date=False,
+	from_reference_date=None,
+	to_reference_date=None,
+):
+	"""Run deterministic rule + rapidfuzz matching on transactions not matched by exact reference."""
+	if not remaining_transactions:
+		return set(), set(), [], {}
+
+	try:
+		from erpnext.regional.sri_lanka.bank_reconciliation.exceptions_queue import (
+			ReconciliationExceptionsQueue,
+		)
+		from erpnext.regional.sri_lanka.bank_reconciliation.matcher import BankReconciliationMatcher
+		from erpnext.regional.sri_lanka.bank_reconciliation.reconciliation import (
+			SriLankaBankReconciliation,
+		)
+	except ImportError:
+		return set(), set(), [], {}
+
+	reconciled, partially_reconciled = set(), set()
+	exceptions_queue = ReconciliationExceptionsQueue()
+	matcher = BankReconciliationMatcher()
+	sl_pipeline = SriLankaBankReconciliation()
+
+	eff_from = from_reference_date if cint(filter_by_reference_date) else from_date
+	eff_to = to_reference_date if cint(filter_by_reference_date) else to_date
+
+	company_candidates_cache = {}
+	allocated_candidate_ids = set()
+	reconcilable_doctypes = set(get_doctypes_for_bank_reconciliation() or [])
+
+	for tx in remaining_transactions:
+		unallocated = flt(frappe.db.get_value("Bank Transaction", tx.name, "unallocated_amount"))
+		if unallocated <= 0:
+			continue
+
+		company = tx.get("company") or frappe.db.get_value("Bank Account", tx.bank_account, "company")
+		if company not in company_candidates_cache:
+			raw_candidates = (
+				sl_pipeline.fetch_erpnext_vouchers(
+					bank_account=tx.bank_account,
+					company=company,
+					from_date=str(eff_from) if eff_from else None,
+					to_date=str(eff_to) if eff_to else None,
+				)
+				if company
+				else []
+			)
+			company_candidates_cache[company] = [
+				c
+				for c in raw_candidates
+				if _is_permitted(c.get("voucher_type"), c.get("voucher_no"), "read")
+			]
+
+		is_deposit = flt(tx.get("deposit")) > 0
+		available_candidates = []
+		for cand in company_candidates_cache[company]:
+			vid = str(cand.get("voucher_no") or cand.get("name"))
+			if vid in allocated_candidate_ids:
+				continue
+			vtype = cand.get("voucher_type")
+			if is_deposit and vtype == "Purchase Invoice":
+				continue
+			if not is_deposit and vtype == "Sales Invoice":
+				continue
+			available_candidates.append(cand)
+
+		tx_dict = {
+			"name": tx.name,
+			"date": str(tx.get("date") or ""),
+			"description": tx.get("description") or "",
+			"reference_number": tx.get("reference_number") or "",
+			"deposit": flt(tx.get("deposit")),
+			"withdrawal": flt(tx.get("withdrawal")),
+			"amount": unallocated,
+			"transaction_type": "Deposit" if is_deposit else "Withdrawal",
+			"bank": tx.get("bank_account") or "Unknown",
+		}
+
+		result = matcher.match_transaction(tx_dict, available_candidates)
+		if result["status"] == "MATCHED":
+			matched = result["matched_candidate"]
+			vtype = matched.get("voucher_type")
+			vno = matched.get("voucher_no")
+			if vtype in reconcilable_doctypes and _is_permitted(vtype, vno, "write"):
+				try:
+					alloc_amt = min(unallocated, flt(matched.get("amount")))
+					vouchers = json.dumps([{"payment_doctype": vtype, "payment_name": vno, "amount": alloc_amt}])
+					updated = _reconcile_vouchers(tx.name, vouchers)
+					if updated.status == "Reconciled":
+						reconciled.add(updated.name)
+						allocated_candidate_ids.add(str(vno))
+						continue
+					if flt(updated.unallocated_amount) < unallocated:
+						partially_reconciled.add(updated.name)
+						allocated_candidate_ids.add(str(vno))
+						continue
+				except Exception:
+					pass
+
+			exceptions_queue.add_exception(
+				bank_tx=tx_dict,
+				reason=_("Suggested {0} {1} ({2}% rule score) — open Actions to link or create voucher").format(
+					vtype, vno, round(result["confidence_score"], 1)
+				),
+				candidates=result.get("top_candidates", []),
+			)
+		else:
+			exceptions_queue.add_exception(
+				bank_tx=tx_dict,
+				reason=result["reason"],
+				candidates=result.get("top_candidates", []),
+			)
+
+	return reconciled, partially_reconciled, exceptions_queue.queue, exceptions_queue.summary()
 
 
 def start_auto_reconcile(
@@ -1175,10 +1297,33 @@ def start_auto_reconcile(
 			# Partially reconciled (status = Unreconciled & unallocated amount changed)
 			partially_reconciled.add(updated_transaction.name)
 
+	frappe.flags.auto_reconcile_vouchers = False
+
+	remaining = [t for t in bank_transactions if t.name not in reconciled]
+	rule_reconciled, rule_partial, exceptions, queue_summary = _run_rule_based_reconciliation(
+		remaining,
+		from_date=from_date,
+		to_date=to_date,
+		filter_by_reference_date=filter_by_reference_date,
+		from_reference_date=from_reference_date,
+		to_reference_date=to_reference_date,
+	)
+	reconciled.update(rule_reconciled)
+	partially_reconciled.update(rule_partial)
+
 	alert_message, indicator = get_auto_reconcile_message(partially_reconciled, reconciled)
+	if exceptions:
+		alert_message += "<br>" + _("{0} Unmatched Line(s) routed to Exceptions Queue").format(
+			len(exceptions)
+		)
 	frappe.msgprint(title=_("Auto Reconciliation"), msg=alert_message, indicator=indicator)
 
-	frappe.flags.auto_reconcile_vouchers = False
+	return {
+		"reconciled": sorted(reconciled),
+		"partially_reconciled": sorted(partially_reconciled),
+		"exceptions": exceptions,
+		"queue_summary": queue_summary,
+	}
 
 
 def get_writable_linked_vouchers(linked_payments) -> list:

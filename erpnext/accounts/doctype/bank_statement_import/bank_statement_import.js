@@ -245,6 +245,7 @@ frappe.ui.form.on("Bank Statement Import", {
 			if (r.message === true) {
 				frm.disable_save();
 			}
+			frm.reload_doc();
 		});
 	},
 
@@ -343,30 +344,62 @@ frappe.ui.form.on("Bank Statement Import", {
 						.then((r) => {
 							const file_url = r.message;
 							frm.set_value("import_file", file_url);
-							frm.save();
+							return frm.save();
+						});
+				}
+			},
+			// Normalize Sri Lankan bank CSV statements when uploaded
+			() => {
+				const lower = (frm.doc.import_file || "").toLowerCase();
+				if (
+					lower.endsWith(".csv") &&
+					!lower.endsWith("_converted_mt940.csv") &&
+					!lower.endsWith("_converted_pdf.csv") &&
+					!lower.endsWith("_converted_sl.csv")
+				) {
+					return frm
+						.call({
+							method: "convert_sl_csv_to_csv",
+							args: {
+								data_import: frm.doc.name,
+								csv_file_path: frm.doc.import_file,
+							},
+						})
+						.then((r) => {
+							const file_url = r.message;
+							if (file_url && file_url !== frm.doc.import_file) {
+								frm.set_value("import_file", file_url);
+								return frm.save();
+							}
 						});
 				}
 			},
 			() => {
-				frm.call({
-					method: "get_preview_from_template",
-					args: {
-						data_import: frm.doc.name,
-						import_file: frm.doc.import_file,
-						google_sheets_url: frm.doc.google_sheets_url,
-					},
-					error_handlers: {
-						TimestampMismatchError() {
-							// ignore this error
+				return frm
+					.call({
+						method: "get_preview_from_template",
+						args: {
+							data_import: frm.doc.name,
+							import_file: frm.doc.import_file,
+							google_sheets_url: frm.doc.google_sheets_url,
 						},
-					},
-				}).then((r) => {
-					let preview_data = r.message;
-					frm.events.show_import_preview(frm, preview_data);
-					frm.events.show_import_warnings(frm, preview_data);
-				});
+						error_handlers: {
+							TimestampMismatchError() {
+								// ignore this error
+							},
+						},
+					})
+					.then((r) => {
+						let preview_data = r.message;
+						frm.events.show_import_preview(frm, preview_data);
+						frm.events.show_import_warnings(frm, preview_data);
+					});
 			},
-		]);
+		]).catch(() => {
+			frm.get_field("import_preview").$wrapper.html(
+				`<span class="text-danger">${__("Failed to load import file preview.")}</span>`
+			);
+		});
 	},
 	// method: 'frappe.core.doctype.data_import.data_import.get_preview_from_template',
 

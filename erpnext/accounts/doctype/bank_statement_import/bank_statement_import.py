@@ -5,6 +5,8 @@
 import csv
 import io
 import json
+import math
+import os
 import re
 from datetime import date, datetime
 
@@ -14,6 +16,7 @@ import openpyxl
 from frappe import _
 from frappe.core.doctype.data_import.data_import import DataImport
 from frappe.core.doctype.data_import.importer import Importer, ImportFile
+from frappe.utils import cstr, flt, getdate
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.file_manager import get_file, save_file
 from frappe.utils.xlsxutils import ILLEGAL_CHARACTERS_RE, handle_html
@@ -21,6 +24,7 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
 INVALID_VALUES = ("", None)
+ALLOWED_IMPORT_EXTENSIONS = {".csv", ".xls", ".xlsx", ".txt", ".pdf"}
 
 
 class BankStatementImport(DataImport):
@@ -63,25 +67,45 @@ class BankStatementImport(DataImport):
 		):
 			template_options_dict = {}
 			column_to_field_map = {}
-			bank = frappe.get_doc("Bank", self.bank)
-			for i in bank.bank_transaction_mapping:
-				column_to_field_map[i.file_field] = i.bank_transaction_field
+			if self.bank:
+				bank = frappe.get_doc("Bank", self.bank)
+				for i in bank.bank_transaction_mapping:
+					column_to_field_map[i.file_field] = i.bank_transaction_field
 			template_options_dict["column_to_field_map"] = column_to_field_map
 			self.template_options = json.dumps(template_options_dict)
 
 			self.template_warnings = ""
 
-		if self.import_file and not self.import_file.lower().endswith((".txt", ".pdf")):
-			self.get_importer()
-			self.validate_google_sheets_url()
+		if self.import_file:
+			_validate_import_file(self.import_file)
+			if not self.import_file.lower().endswith((".txt", ".pdf")):
+				self.get_importer()
+				self.validate_google_sheets_url()
+
+	def get_preview_from_template(self, import_file=None, google_sheets_url=None):
+		target_file = import_file or self.import_file
+		if target_file:
+			_validate_import_file(target_file)
+		preview = super().get_preview_from_template(import_file, google_sheets_url)
+		_annotate_statement_preview_warnings(self, preview)
+		return preview
 
 	def start_import(self):
+		if self.import_file:
+			_validate_import_file(self.import_file)
+			if not self.bank_account:
+				frappe.throw(_("Please select a Bank Account"))
+
 		preview = frappe.get_doc("Bank Statement Import", self.name).get_preview_from_template(
 			self.import_file, self.google_sheets_url
 		)
 
-		if "Bank Account" not in json.dumps(preview["columns"]):
+		if not self.import_file and self.google_sheets_url and "Bank Account" not in json.dumps(preview["columns"]):
 			frappe.throw(_("Please add the Bank Account column"))
+
+		missing_column_errors = _get_missing_mandatory_column_messages(preview.get("columns", []))
+		if missing_column_errors:
+			frappe.throw(missing_column_errors[0])
 
 		from frappe.utils.background_jobs import is_job_enqueued
 		from frappe.utils.scheduler import is_scheduler_inactive
@@ -173,6 +197,8 @@ def convert_mt940_to_csv(data_import: str, mt940_file_path: str):
 	doc.check_permission("write")
 
 	_file_doc, content = get_file(mt940_file_path)
+	if isinstance(content, bytes):
+		content = content.decode("utf-8", errors="replace")
 
 	is_mt940 = is_mt940_format(content)
 	if not is_mt940:
@@ -233,21 +259,8 @@ def convert_mt940_to_csv(data_import: str, mt940_file_path: str):
 	return saved_file.file_url
 
 
-@frappe.whitelist(methods=["POST"])
-def convert_pdf_to_csv(data_import: str, pdf_file_path: str):
-	doc = frappe.get_doc("Bank Statement Import", data_import)
-	doc.check_permission("write")
-
-	_file_doc, content = get_file(pdf_file_path)
-
-	from erpnext.regional.sri_lanka.bank_reconciliation.parser import BankStatementParser
-
-	parser = BankStatementParser(bank_name=doc.bank)
-	transactions = parser.parse(content, file_type="pdf")
-
-	if not transactions:
-		frappe.throw(_("No transactions could be parsed from the uploaded PDF bank statement."))
-
+def _write_parsed_transactions_csv(doc, transactions: list[dict], suffix: str) -> str:
+	"""Serialize parsed statement transactions to a normalized Bank Transaction CSV File."""
 	csv_buffer = io.StringIO()
 	writer = csv.writer(csv_buffer)
 
@@ -281,12 +294,91 @@ def convert_pdf_to_csv(data_import: str, pdf_file_path: str):
 	csv_content = csv_buffer.getvalue().encode("utf-8")
 	csv_buffer.close()
 
-	filename = f"{frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')}_converted_pdf.csv"
+	filename = f"{frappe.utils.now_datetime().strftime('%Y%m%d%H%M%S')}_{suffix}.csv"
 	saved_file = save_file(filename, csv_content, doc.doctype, doc.name, is_private=True, df="import_file")
 
 	doc.db_set("import_file", saved_file.file_url)
-
 	return saved_file.file_url
+
+
+def _is_sri_lankan_bank_csv(content: str | bytes) -> bool:
+	"""Detect whether a CSV uses Sri Lankan bank statement layout/headers rather than ERPNext's standard template."""
+	if isinstance(content, bytes):
+		try:
+			text = content.decode("utf-8")
+		except UnicodeDecodeError:
+			text = content.decode("latin-1", errors="replace")
+	else:
+		text = content or ""
+
+	lines = [line.strip() for line in text.splitlines() if line.strip()]
+	if len(lines) < 2:
+		return False
+
+	from erpnext.regional.sri_lanka.bank_reconciliation.parser import BankStatementParser
+
+	parser = BankStatementParser()
+	header_idx, headers, _bank = parser._detect_csv_header(lines)
+	normalized_headers = {h.lower().replace("_", " ").strip() for h in headers}
+	if "deposit" in normalized_headers or "withdrawal" in normalized_headers:
+		return header_idx > 0
+
+	sl_indicators = {
+		"debit",
+		"credit",
+		"debit amount",
+		"credit amount",
+		"particulars",
+		"narration",
+		"txn date",
+		"transaction date",
+		"value date",
+		"cheque no",
+		"chq no",
+		"cheque number",
+	}
+	return header_idx > 0 or bool(normalized_headers & sl_indicators)
+
+
+@frappe.whitelist(methods=["POST"])
+def convert_sl_csv_to_csv(data_import: str, csv_file_path: str):
+	"""Normalize a Sri Lankan bank CSV statement into ERPNext's standard Bank Transaction CSV format."""
+	doc = frappe.get_doc("Bank Statement Import", data_import)
+	doc.check_permission("write")
+
+	_file_doc, content = get_file(csv_file_path)
+	if not _is_sri_lankan_bank_csv(content):
+		return csv_file_path
+
+	from erpnext.regional.sri_lanka.bank_reconciliation.parser import BankStatementParser
+
+	parser = BankStatementParser(bank_name=doc.bank)
+	transactions = parser.parse(content, file_type="csv")
+	if not transactions:
+		return csv_file_path
+
+	return _write_parsed_transactions_csv(doc, transactions, "converted_sl")
+
+
+@frappe.whitelist(methods=["POST"])
+def convert_pdf_to_csv(data_import: str, pdf_file_path: str):
+	doc = frappe.get_doc("Bank Statement Import", data_import)
+	doc.check_permission("write")
+
+	_file_doc, content = get_file(pdf_file_path)
+
+	from erpnext.regional.sri_lanka.bank_reconciliation.parser import BankStatementParser
+
+	parser = BankStatementParser(bank_name=doc.bank)
+	try:
+		transactions = parser.parse(content, file_type="pdf")
+	except ValueError as e:
+		frappe.throw(_("Failed to parse PDF bank statement. Error: {0}").format(str(e)))
+
+	if not transactions:
+		frappe.throw(_("No transactions could be parsed from the uploaded PDF bank statement."))
+
+	return _write_parsed_transactions_csv(doc, transactions, "converted_pdf")
 
 
 @frappe.whitelist()
@@ -338,6 +430,275 @@ def parse_data_from_template(raw_data):
 	return data
 
 
+def _validate_import_file(import_file_url: str):
+	"""Ensure the uploaded statement file has an allowed extension and non-empty content."""
+	if not import_file_url:
+		return
+
+	clean_path = import_file_url.split("?", 1)[0]
+	ext = os.path.splitext(clean_path)[1].lower()
+	if ext not in ALLOWED_IMPORT_EXTENSIONS:
+		frappe.throw(
+			_("Unsupported file type '{0}'. Allowed types: {1}").format(
+				ext or _("unknown"), ", ".join(sorted(ALLOWED_IMPORT_EXTENSIONS))
+			)
+		)
+
+	file_size = frappe.db.get_value("File", {"file_url": import_file_url}, "file_size")
+	if file_size == 0:
+		frappe.throw(_("The uploaded file is empty."))
+
+	try:
+		_file_doc, content = get_file(import_file_url)
+	except (OSError, FileNotFoundError):
+		frappe.throw(_("The uploaded file is empty or could not be found."))
+
+	if content is None or (isinstance(content, (bytes, bytearray)) and not content.strip()) or (
+		isinstance(content, str) and not content.strip()
+	):
+		frappe.throw(_("The uploaded file is empty."))
+
+
+def _parse_amount_cell(val):
+	"""Parse a statement amount cell, returning (float_value, is_valid)."""
+	if val in INVALID_VALUES:
+		return 0.0, True
+	if isinstance(val, bool):
+		return None, False
+	if isinstance(val, (int, float)):
+		num = float(val)
+		return (num, True) if math.isfinite(num) else (None, False)
+
+	cleaned = str(val).strip().replace(",", "")
+	if not cleaned:
+		return 0.0, True
+
+	try:
+		num = float(cleaned)
+	except ValueError:
+		return None, False
+
+	return (num, True) if math.isfinite(num) else (None, False)
+
+
+def _parse_date_cell(val) -> str | None:
+	"""Try parsing a statement date cell into ISO YYYY-MM-DD; return None if invalid."""
+	if val in INVALID_VALUES:
+		return None
+	if isinstance(val, datetime):
+		return val.date().isoformat()
+	if isinstance(val, date):
+		return val.isoformat()
+
+	text = str(val).strip()
+	if not text:
+		return None
+
+	for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d", "%d-%b-%Y", "%d %b %Y"):
+		try:
+			return datetime.strptime(text, fmt).date().isoformat()
+		except ValueError:
+			continue
+
+	try:
+		return getdate(text).isoformat()
+	except Exception:
+		return None
+
+
+def _get_mapped_field_indices(columns: list[dict]) -> dict[str, int]:
+	"""Map Bank Transaction fieldnames to column indices from import preview columns."""
+	field_indices = {}
+	for idx, col in enumerate(columns or []):
+		if not isinstance(col, dict):
+			continue
+		df = col.get("df")
+		if isinstance(df, dict) and df.get("fieldname"):
+			field_indices[df["fieldname"]] = idx
+	return field_indices
+
+
+def _get_missing_mandatory_column_messages(columns: list[dict]) -> list[str]:
+	"""Return validation messages for missing mandatory Bank Transaction columns."""
+	mapped = _get_mapped_field_indices(columns)
+	missing = []
+	if "date" not in mapped:
+		missing.append(_("Missing mandatory column: Date"))
+	if "deposit" not in mapped and "withdrawal" not in mapped:
+		missing.append(_("Missing mandatory amount column: Deposit or Withdrawal"))
+	return missing
+
+
+def _find_existing_bank_transaction(bank_account: str, txn_date: str, deposit: float, withdrawal: float, reference_number: str, description: str):
+	"""Return name of an existing submitted Bank Transaction matching these details, if any."""
+	if not (bank_account and txn_date):
+		return None
+
+	filters = {
+		"bank_account": bank_account,
+		"docstatus": 1,
+		"date": txn_date,
+		"deposit": flt(deposit),
+		"withdrawal": flt(withdrawal),
+	}
+	if reference_number:
+		filters["reference_number"] = reference_number
+	elif description:
+		filters["description"] = description
+		filters["reference_number"] = ["in", ["", None]]
+	else:
+		return None
+
+	return frappe.db.get_value("Bank Transaction", filters, "name")
+
+
+def _annotate_statement_preview_warnings(doc, preview: dict):
+	"""Append column-level and row-level bank statement validation warnings to preview."""
+	if not isinstance(preview, dict):
+		return
+
+	warnings = preview.setdefault("warnings", [])
+	columns = preview.get("columns", [])
+	for msg in _get_missing_mandatory_column_messages(columns):
+		warnings.append({"message": msg})
+
+	field_indices = _get_mapped_field_indices(columns)
+	existing_row_fields = {
+		(w.get("row"), w.get("field", {}).get("fieldname") if isinstance(w.get("field"), dict) else None)
+		for w in warnings
+		if isinstance(w, dict) and w.get("row")
+	}
+
+	def add_row_warning(row_num, fieldname, label, message):
+		if fieldname and (row_num, fieldname) in existing_row_fields:
+			return
+		warning = {"row": row_num, "message": message}
+		if fieldname:
+			warning["field"] = {
+				"fieldname": fieldname,
+				"label": _(label),
+				"parent": doc.reference_doctype or "Bank Transaction",
+			}
+			existing_row_fields.add((row_num, fieldname))
+		warnings.append(warning)
+
+	seen_rows = {}
+	for idx, row in enumerate(preview.get("data", []), start=1):
+		if not isinstance(row, list | tuple):
+			continue
+		row_num = row[0] if len(row) > 0 and row[0] not in INVALID_VALUES else idx
+
+		def cell(fieldname):
+			col_idx = field_indices.get(fieldname)
+			return row[col_idx] if col_idx is not None and col_idx < len(row) else None
+
+		parsed_date = None
+		if "date" in field_indices:
+			raw_date = cell("date")
+			if raw_date in INVALID_VALUES or (isinstance(raw_date, str) and not raw_date.strip()):
+				add_row_warning(row_num, "date", "Date", _("Date is missing"))
+			else:
+				parsed_date = _parse_date_cell(raw_date)
+				if not parsed_date:
+					add_row_warning(row_num, "date", "Date", _("Invalid date value: {0}").format(raw_date))
+
+		raw_dep = cell("deposit")
+		raw_wdr = cell("withdrawal")
+		dep_val, dep_ok = _parse_amount_cell(raw_dep)
+		wdr_val, wdr_ok = _parse_amount_cell(raw_wdr)
+
+		if not dep_ok:
+			add_row_warning(row_num, "deposit", "Deposit", _("Invalid non-numeric amount: {0}").format(raw_dep))
+		elif dep_val is not None and dep_val < 0:
+			add_row_warning(row_num, "deposit", "Deposit", _("Deposit cannot be negative: {0}").format(raw_dep))
+
+		if not wdr_ok:
+			add_row_warning(
+				row_num, "withdrawal", "Withdrawal", _("Invalid non-numeric amount: {0}").format(raw_wdr)
+			)
+		elif wdr_val is not None and wdr_val < 0:
+			add_row_warning(
+				row_num, "withdrawal", "Withdrawal", _("Withdrawal cannot be negative: {0}").format(raw_wdr)
+			)
+
+		if dep_ok and wdr_ok and dep_val is not None and wdr_val is not None:
+			if dep_val > 0 and wdr_val > 0:
+				add_row_warning(
+					row_num, None, None, _("Both Deposit and Withdrawal cannot be filled in the same row")
+				)
+			elif dep_val == 0 and wdr_val == 0 and ("deposit" in field_indices or "withdrawal" in field_indices):
+				add_row_warning(
+					row_num, None, None, _("Both Deposit and Withdrawal cannot be zero or blank")
+				)
+
+		if parsed_date and dep_ok and wdr_ok and dep_val is not None and wdr_val is not None:
+			desc = cstr(cell("description")).strip()
+			ref = cstr(cell("reference_number")).strip()
+			sig = (parsed_date, round(dep_val, 6), round(wdr_val, 6), desc, ref)
+			if sig in seen_rows:
+				add_row_warning(
+					row_num,
+					None,
+					None,
+					_("Duplicate row in statement file (matches row {0})").format(seen_rows[sig]),
+				)
+			else:
+				seen_rows[sig] = row_num
+
+			if doc.bank_account:
+				existing_bt = _find_existing_bank_transaction(
+					doc.bank_account, parsed_date, dep_val, wdr_val, ref, desc
+				)
+				if existing_bt:
+					add_row_warning(
+						row_num,
+						None,
+						None,
+						_("Possible duplicate of existing Bank Transaction {0}").format(existing_bt),
+					)
+
+
+def _collect_invalid_amount_signatures(data: list[list], template_options: str | None) -> set[tuple]:
+	"""Identify rows whose Deposit/Withdrawal cells are non-numeric so import rejects them cleanly."""
+	if not data or len(data) < 2:
+		return set()
+
+	parsed_opts = frappe.parse_json(template_options) if template_options else {}
+	col_map = (parsed_opts or {}).get("column_to_field_map") or {}
+	header_to_idx = {}
+	for idx, header in enumerate(data[0]):
+		mapped = col_map.get(header)
+		if not mapped and isinstance(header, str):
+			normalized = header.strip().lower().replace(" ", "_")
+			if normalized in ("date", "deposit", "withdrawal", "description", "reference_number"):
+				mapped = normalized
+		if mapped:
+			header_to_idx[mapped] = idx
+
+	dep_idx = header_to_idx.get("deposit")
+	wdr_idx = header_to_idx.get("withdrawal")
+	if dep_idx is None and wdr_idx is None:
+		return set()
+
+	date_idx = header_to_idx.get("date")
+	desc_idx = header_to_idx.get("description")
+	ref_idx = header_to_idx.get("reference_number")
+
+	signatures = set()
+	for row in data[1:]:
+		dep_ok = True if dep_idx is None or dep_idx >= len(row) else _parse_amount_cell(row[dep_idx])[1]
+		wdr_ok = True if wdr_idx is None or wdr_idx >= len(row) else _parse_amount_cell(row[wdr_idx])[1]
+		if not dep_ok or not wdr_ok:
+			raw_date = row[date_idx] if date_idx is not None and date_idx < len(row) else ""
+			iso_date = _parse_date_cell(raw_date) or cstr(raw_date).strip()
+			desc = cstr(row[desc_idx]).strip() if desc_idx is not None and desc_idx < len(row) else ""
+			ref = cstr(row[ref_idx]).strip() if ref_idx is not None and ref_idx < len(row) else ""
+			signatures.add((iso_date, desc, ref))
+			signatures.add((cstr(raw_date).strip(), desc, ref))
+
+	return signatures
+
+
 def start_import(data_import, bank_account, import_file_path, google_sheets_url, bank, template_options):
 	"""This method runs in background job"""
 
@@ -351,12 +712,13 @@ def start_import(data_import, bank_account, import_file_path, google_sheets_url,
 	data = parse_data_from_template(import_file.raw_data)
 	# Importer expects 'Data Import' class, which has 'payload_count' attribute
 	if not data_import.get("payload_count"):
-		data_import.payload_count = len(data) - 1
+		data_import.payload_count = max(len(data) - 1, 0)
 
-	if import_file_path:
+	if import_file_path and data:
 		add_bank_account(data, bank_account)
 		write_files(import_file, data)
 
+	frappe.flags.bsi_invalid_amount_signatures = _collect_invalid_amount_signatures(data, template_options)
 	try:
 		i = Importer(data_import.reference_doctype, data_import=data_import)
 		i.import_data()
@@ -366,13 +728,17 @@ def start_import(data_import, bank_account, import_file_path, google_sheets_url,
 		data_import.log_error("Bank Statement Import failed")
 	finally:
 		frappe.flags.in_import = False
+		frappe.flags.bsi_invalid_amount_signatures = None
 
-	frappe.publish_realtime(
-		"data_import_refresh",
-		{"data_import": data_import.name},
-		doctype=data_import.doctype,
-		docname=data_import.name,
-	)
+	try:
+		frappe.publish_realtime(
+			"data_import_refresh",
+			{"data_import": data_import.name},
+			doctype=data_import.doctype,
+			docname=data_import.name,
+		)
+	except Exception:
+		pass
 
 
 def update_mapping_db(bank, template_options):
@@ -394,19 +760,21 @@ def update_mapping_db(bank, template_options):
 
 def add_bank_account(data, bank_account):
 	"""Add bank account information to data rows."""
+	if not data:
+		return
+
 	bank_account_loc = None
 	if "Bank Account" not in data[0]:
 		data[0].append("Bank Account")
+		bank_account_loc = len(data[0]) - 1
 	else:
-		for loc, header in enumerate(data[0]):
-			if header == "Bank Account":
-				bank_account_loc = loc
+		bank_account_loc = data[0].index("Bank Account")
 
+	expected_len = len(data[0])
 	for row in data[1:]:
-		if bank_account_loc is not None:
-			row[bank_account_loc] = bank_account
-		else:
-			row.append(bank_account)
+		while len(row) < expected_len:
+			row.append("")
+		row[bank_account_loc] = bank_account
 
 
 def write_files(import_file, data):
@@ -418,7 +786,7 @@ def write_files(import_file, data):
 
 	if extension == "csv":
 		# nosemgrep: frappe-semgrep-rules.rules.security.frappe-security-file-traversal -- path comes from a File document or upload
-		with open(full_file_path, "w", newline="") as file:
+		with open(full_file_path, "w", newline="", encoding="utf-8") as file:
 			writer = csv.writer(file)
 			writer.writerows(data)
 	elif extension in ("xlsx", "xls"):

@@ -81,19 +81,22 @@ class BankStatementParser:
 			file_obj = io.BytesIO(content)
 
 		transactions = []
-		with pdfplumber.open(file_obj) as pdf:
-			for page in pdf.pages:
-				# First try extracting tabular data
-				tables = page.extract_tables()
-				if tables:
-					for table in tables:
-						txs = self._parse_pdf_table(table)
+		try:
+			with pdfplumber.open(file_obj) as pdf:
+				for page in pdf.pages:
+					# First try extracting tabular data
+					tables = page.extract_tables()
+					if tables:
+						for table in tables:
+							txs = self._parse_pdf_table(table)
+							transactions.extend(txs)
+					else:
+						# Fallback to line-by-line regex parsing
+						text = page.extract_text() or ""
+						txs = self._parse_pdf_text_lines(text)
 						transactions.extend(txs)
-				else:
-					# Fallback to line-by-line regex parsing
-					text = page.extract_text() or ""
-					txs = self._parse_pdf_text_lines(text)
-					transactions.extend(txs)
+		except Exception as e:
+			raise ValueError(f"Invalid or unreadable PDF file: {e}") from e
 
 		return transactions
 
