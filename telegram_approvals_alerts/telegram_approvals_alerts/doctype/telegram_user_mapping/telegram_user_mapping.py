@@ -18,9 +18,29 @@ class TelegramUserMapping(Document):
 
     def validate(self):
         """Validate mapping record before save."""
+        from telegram_approvals_alerts.services.telegram_service import (
+            is_mock_mode_enabled,
+            is_valid_chat_id_format,
+        )
+
         self.before_validate()
         if hasattr(self, "telegram_chat_id") and self.telegram_chat_id:
             cleaned_id = str(self.telegram_chat_id).strip()
             self.telegram_chat_id = cleaned_id
+            if not is_valid_chat_id_format(cleaned_id, allow_mock=is_mock_mode_enabled()):
+                msg = (
+                    f"Invalid Telegram Chat ID '{cleaned_id}'. "
+                    "Use the numeric ID returned by /start (or enable Mock Mode)."
+                )
+                try:
+                    import frappe as _frappe
+
+                    if hasattr(_frappe, "throw"):
+                        _frappe.throw(msg)
+                        return
+                except Exception as exc:
+                    if type(exc).__name__ == "ValidationError":
+                        raise
+                raise ValueError(msg)
         if hasattr(self, "telegram_username") and self.telegram_username:
             self.telegram_username = str(self.telegram_username).strip().lstrip("@")

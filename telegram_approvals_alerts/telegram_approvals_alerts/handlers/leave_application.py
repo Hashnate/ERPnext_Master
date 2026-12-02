@@ -144,11 +144,13 @@ def send_leave_approval_notification(doc):
                 email_recipients.append(approver_user)
 
         if email_recipients:
+            import html
+            emp_display = getattr(doc, 'employee_name', None) or getattr(doc, 'employee', 'N/A')
             details_html = (
-                f"<p><b>Application:</b> {doc.name}<br>"
-                f"<b>Employee:</b> {getattr(doc, 'employee_name', getattr(doc, 'employee', 'N/A'))}<br>"
-                f"<b>Leave Type:</b> {getattr(doc, 'leave_type', 'N/A')}<br>"
-                f"<b>Days:</b> {getattr(doc, 'total_leave_days', 1)}</p>"
+                f"<p><b>Application:</b> {html.escape(str(doc.name))}<br>"
+                f"<b>Employee:</b> {html.escape(str(emp_display))}<br>"
+                f"<b>Leave Type:</b> {html.escape(str(getattr(doc, 'leave_type', 'N/A')))}<br>"
+                f"<b>Days:</b> {html.escape(str(getattr(doc, 'total_leave_days', 1)))}</p>"
             )
             send_approval_request_email(
                 recipients=email_recipients,

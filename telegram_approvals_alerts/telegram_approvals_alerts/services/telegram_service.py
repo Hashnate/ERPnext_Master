@@ -6,6 +6,7 @@ Handles all outbound interactions with the Telegram Bot API.
 import json
 import logging
 import os
+import re
 import ssl
 import urllib.error
 import urllib.request
@@ -14,6 +15,10 @@ from typing import Any, Dict, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 TELEGRAM_API_BASE = "https://api.telegram.org/bot"
+TELEGRAM_MAX_MESSAGE_LENGTH = 4096
+BOT_TOKEN_PATTERN = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
+CHAT_ID_PATTERN = re.compile(r"^(-?\d+|@[A-Za-z0-9_]{5,})$")
+_BOT_URL_TOKEN_RE = re.compile(r"(/bot)([^/\s]+)")
 
 
 def is_mock_mode_enabled(settings=None) -> bool:
@@ -48,55 +53,101 @@ def get_telegram_settings():
 
 
 def get_bot_token(settings=None) -> Optional[str]:
-    """Retrieve decrypted bot token from Telegram Settings."""
+    """Retrieve decrypted bot token from Telegram Settings or environment fallback."""
     if not settings:
         settings = get_telegram_settings()
-    if not settings:
-        return None
 
     token = None
-    try:
-        if hasattr(settings, "get_password"):
-            token = settings.get_password("bot_token")
-    except Exception:
-        pass
+    if settings:
+        try:
+            if hasattr(settings, "get_password"):
+                token = settings.get_password("bot_token")
+        except Exception:
+            pass
 
-    if not token and hasattr(settings, "bot_token"):
-        val = settings.bot_token
-        if isinstance(val, str):
-            token = val
+        if not token and hasattr(settings, "bot_token"):
+            val = settings.bot_token
+            if isinstance(val, str):
+                token = val
 
-    return token.strip() if (token and isinstance(token, str)) else None
+    if not token:
+        env_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+        if env_token:
+            token = env_token
+
+    return token.strip() if (token and isinstance(token, str) and token.strip()) else None
 
 
 def get_webhook_secret(settings=None) -> Optional[str]:
-    """Retrieve webhook secret token from Telegram Settings."""
+    """Retrieve webhook secret token from Telegram Settings or environment fallback."""
     if not settings:
         settings = get_telegram_settings()
-    if not settings:
-        return None
 
     secret = None
-    try:
-        if hasattr(settings, "get_password"):
-            pw = settings.get_password("webhook_secret")
-            if isinstance(pw, str):
-                secret = pw
-    except Exception:
-        pass
+    if settings:
+        try:
+            if hasattr(settings, "get_password"):
+                pw = settings.get_password("webhook_secret")
+                if isinstance(pw, str):
+                    secret = pw
+        except Exception:
+            pass
 
-    if not secret and hasattr(settings, "webhook_secret"):
-        val = settings.webhook_secret
-        if isinstance(val, str):
-            secret = val
+        if not secret and hasattr(settings, "webhook_secret"):
+            val = settings.webhook_secret
+            if isinstance(val, str):
+                secret = val
 
-    return secret.strip() if (secret and isinstance(secret, str)) else None
+    if not secret:
+        env_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "").strip()
+        if env_secret:
+            secret = env_secret
+
+    return secret.strip() if (secret and isinstance(secret, str) and secret.strip()) else None
+
+
+def is_valid_bot_token_format(token: Optional[str]) -> bool:
+    """Validate Telegram Bot Token format (<bot_id>:<secret>)."""
+    if not token or not isinstance(token, str):
+        return False
+    return bool(BOT_TOKEN_PATTERN.match(token.strip()))
+
+
+def is_valid_chat_id_format(chat_id: Optional[str], allow_mock: bool = False) -> bool:
+    """Validate Telegram numeric/group Chat ID or @channel username."""
+    if chat_id is None or not isinstance(chat_id, str):
+        return False
+    cleaned = chat_id.strip()
+    if not cleaned:
+        return False
+    if allow_mock and cleaned.startswith("MOCK-"):
+        return True
+    return bool(CHAT_ID_PATTERN.match(cleaned))
+
+
+def is_https_url(url: Optional[str]) -> bool:
+    """Verify URL uses HTTPS scheme with a non-empty host (required by Telegram Webhooks)."""
+    if not url or not isinstance(url, str):
+        return False
+    from urllib.parse import urlparse
+
+    parsed = urlparse(url.strip())
+    return parsed.scheme.lower() == "https" and bool(parsed.netloc and "." in parsed.netloc)
+
+
+def mask_bot_token_in_text(text: Any) -> Any:
+    """Mask Telegram bot tokens in URLs or error descriptions."""
+    if not isinstance(text, str):
+        return text
+    return _BOT_URL_TOKEN_RE.sub(r"\1******", text)
 
 
 def sanitize_payload(payload: Any) -> Any:
     """Sanitize sensitive fields from payloads before logging."""
     if not payload:
         return payload
+    if isinstance(payload, str):
+        return mask_bot_token_in_text(payload)
     if isinstance(payload, dict):
         sanitized = {}
         for k, v in payload.items():
@@ -105,6 +156,8 @@ def sanitize_payload(payload: Any) -> Any:
                 sanitized[k] = "******"
             elif isinstance(v, (dict, list)):
                 sanitized[k] = sanitize_payload(v)
+            elif isinstance(v, str):
+                sanitized[k] = mask_bot_token_in_text(v)
             else:
                 sanitized[k] = v
         return sanitized
@@ -221,7 +274,7 @@ class TelegramBotClient:
                     return True, res_json.get("result", {})
                 return False, res_json
         except urllib.error.HTTPError as e:
-            error_body = e.read().decode("utf-8", errors="ignore")
+            error_body = mask_bot_token_in_text(e.read().decode("utf-8", errors="ignore"))
             logger.error("Telegram HTTPError [%s]: %s", e.code, error_body)
             try:
                 parsed_err = json.loads(error_body)
@@ -229,11 +282,13 @@ class TelegramBotClient:
                 parsed_err = {"error_code": e.code, "description": error_body}
             return False, parsed_err
         except urllib.error.URLError as e:
-            logger.error("Telegram URLError (timeout or connection): %s", e.reason)
-            return False, {"error": "Network/timeout error", "description": str(e.reason)}
+            safe_reason = mask_bot_token_in_text(str(e.reason))
+            logger.error("Telegram URLError (timeout or connection): %s", safe_reason)
+            return False, {"error": "Network/timeout error", "description": safe_reason}
         except Exception as e:
-            logger.error("Unexpected error calling Telegram API: %s", e)
-            return False, {"error": "Unexpected error", "description": str(e)}
+            safe_err = mask_bot_token_in_text(str(e))
+            logger.error("Unexpected error calling Telegram API: %s", safe_err)
+            return False, {"error": "Unexpected error", "description": safe_err}
 
     def send_message(
         self,
@@ -262,9 +317,16 @@ class TelegramBotClient:
             logger.info("Telegram integration is disabled in Telegram Settings.")
             return False, {"error": "Telegram integration is disabled in settings"}
 
+        if chat_id is None or not str(chat_id).strip():
+            return False, {"error": "Telegram Chat ID is required."}
+
+        safe_text = str(text or "")
+        if len(safe_text) > TELEGRAM_MAX_MESSAGE_LENGTH:
+            safe_text = safe_text[: TELEGRAM_MAX_MESSAGE_LENGTH - 3] + "..."
+
         payload = {
-            "chat_id": str(chat_id),
-            "text": text,
+            "chat_id": str(chat_id).strip(),
+            "text": safe_text,
             "parse_mode": parse_mode,
             "disable_web_page_preview": disable_web_page_preview,
         }
@@ -280,12 +342,61 @@ class TelegramBotClient:
             action="send_message",
             reference_doctype=reference_doctype,
             reference_name=reference_name,
-            telegram_chat_id=str(chat_id),
+            telegram_chat_id=str(chat_id).strip(),
             request_payload=payload,
             response_payload=result,
         )
 
         return success, result
+
+    def get_me(self) -> Tuple[bool, Dict[str, Any]]:
+        """Verify Bot Token validity and retrieve bot identity via Telegram getMe."""
+        return self._call_api("getMe", {})
+
+    def set_webhook(
+        self,
+        url: str,
+        secret_token: Optional[str] = None,
+        allowed_updates: Optional[List[str]] = None,
+        drop_pending_updates: bool = False,
+    ) -> Tuple[bool, Dict[str, Any]]:
+        """
+        Register the HTTPS webhook URL with Telegram Bot API.
+        Enforces HTTPS requirement in real production mode.
+        """
+        if not self.mock_mode and not is_https_url(url):
+            return False, {
+                "error": "HTTPS is strictly required for Telegram webhook URLs.",
+                "description": f"Invalid webhook URL (must start with https://): {url}",
+            }
+
+        payload: Dict[str, Any] = {
+            "url": url.strip() if isinstance(url, str) else url,
+            "allowed_updates": allowed_updates or ["message", "callback_query"],
+            "drop_pending_updates": bool(drop_pending_updates),
+        }
+        if secret_token:
+            payload["secret_token"] = secret_token.strip()
+
+        success, result = self._call_api("setWebhook", payload)
+        log_telegram_event(
+            direction="Outbound",
+            status="Success" if success else "Failed",
+            action="set_webhook",
+            reference_doctype="Telegram Settings",
+            reference_name="Telegram Settings",
+            request_payload=payload,
+            response_payload=result,
+        )
+        return success, result
+
+    def get_webhook_info(self) -> Tuple[bool, Dict[str, Any]]:
+        """Retrieve current webhook registration status from Telegram Bot API."""
+        return self._call_api("getWebhookInfo", {})
+
+    def delete_webhook(self, drop_pending_updates: bool = False) -> Tuple[bool, Dict[str, Any]]:
+        """Remove configured Telegram webhook."""
+        return self._call_api("deleteWebhook", {"drop_pending_updates": bool(drop_pending_updates)})
 
     def answer_callback_query(
         self,
@@ -372,16 +483,23 @@ def build_approval_keyboard(doctype: str, docname: str) -> Dict[str, Any]:
     elif doctype == "Expense Claim":
         dt_code = "EC"
 
+    app_cb = f"app:{dt_code}:{docname}"
+    rej_cb = f"rej:{dt_code}:{docname}"
+    if len(app_cb.encode("utf-8")) > 64 or len(rej_cb.encode("utf-8")) > 64:
+        logger.warning(
+            "Telegram callback_data exceeds 64-byte limit for %s:%s", doctype, docname
+        )
+
     return {
         "inline_keyboard": [
             [
                 {
                     "text": "✅ Approve",
-                    "callback_data": f"app:{dt_code}:{docname}",
+                    "callback_data": app_cb,
                 },
                 {
                     "text": "❌ Reject",
-                    "callback_data": f"rej:{dt_code}:{docname}",
+                    "callback_data": rej_cb,
                 },
             ]
         ]
@@ -399,3 +517,61 @@ def resolve_doctype_from_code(code: str) -> str:
         "Expense Claim": "Expense Claim",
     }
     return mapping.get(code, code)
+
+
+try:
+    import frappe
+    _admin_whitelist = frappe.whitelist()
+except Exception:
+    def _admin_whitelist(fn):
+        return fn
+
+
+@_admin_whitelist
+def verify_bot_connection() -> Dict[str, Any]:
+    """System Manager endpoint to test Bot Token via Telegram getMe and check webhook info."""
+    import frappe
+
+    if hasattr(frappe, "only_for"):
+        frappe.only_for("System Manager")
+
+    client = TelegramBotClient()
+    if not client.is_configured:
+        return {"ok": False, "error": "Telegram Bot Token is not configured."}
+
+    me_ok, me_res = client.get_me()
+    wh_ok, wh_res = client.get_webhook_info() if me_ok else (False, {})
+    return {
+        "ok": me_ok,
+        "mock_mode": client.is_mock,
+        "bot": me_res,
+        "webhook_ok": wh_ok,
+        "webhook": wh_res,
+    }
+
+
+@_admin_whitelist
+def register_webhook(drop_pending_updates: bool = False) -> Dict[str, Any]:
+    """System Manager endpoint to register the site's HTTPS webhook with Telegram."""
+    import frappe
+
+    if hasattr(frappe, "only_for"):
+        frappe.only_for("System Manager")
+
+    settings = get_telegram_settings()
+    if not settings:
+        return {"ok": False, "error": "Telegram Settings could not be loaded."}
+
+    webhook_url = getattr(settings, "webhook_url", None)
+    if not webhook_url:
+        site_url = frappe.utils.get_url()
+        webhook_url = f"{site_url}/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook"
+
+    secret = get_webhook_secret(settings)
+    client = TelegramBotClient()
+    ok, res = client.set_webhook(
+        url=webhook_url,
+        secret_token=secret,
+        drop_pending_updates=bool(drop_pending_updates),
+    )
+    return {"ok": ok, "webhook_url": webhook_url, "result": res}

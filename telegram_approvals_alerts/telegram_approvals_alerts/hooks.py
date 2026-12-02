@@ -20,6 +20,7 @@ doc_events = {
 }
 
 # Scheduled Background Tasks for Daily Summary & Overdue Reminders
+# Note: Use explicit cron schedules only (avoid duplicating jobs under "daily").
 scheduler_events = {
     "cron": {
         "0 20 * * *": [
@@ -29,8 +30,4 @@ scheduler_events = {
             "telegram_approvals_alerts.tasks.overdue_reminders.send_overdue_invoice_reminders"
         ],
     },
-    "daily": [
-        "telegram_approvals_alerts.tasks.daily_summary.send_daily_summary",
-        "telegram_approvals_alerts.tasks.overdue_reminders.send_overdue_invoice_reminders",
-    ],
 }

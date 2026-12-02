@@ -3,6 +3,7 @@ Approval Service for Telegram Approvals and Alerts.
 Handles authorization, workflow validation, and execution of document approvals/rejections.
 """
 
+import html
 import logging
 from typing import Any, Dict, Optional, Tuple
 
@@ -15,6 +16,9 @@ def get_mapped_telegram_user(telegram_chat_id: str) -> Optional[Dict[str, Any]]:
     Verifies both mapping record is active and ERPNext User is enabled in tabUser.
     Returns dict or Document if found and active, else None.
     """
+    if telegram_chat_id is None or not str(telegram_chat_id).strip():
+        return None
+
     try:
         import frappe
 
@@ -68,7 +72,7 @@ def check_feature_toggle(doctype: str) -> Tuple[bool, str]:
         return True, ""
     except Exception as e:
         logger.warning("Could not check feature toggle: %s", e)
-        return True, ""
+        return False, "Unable to verify Telegram Settings configuration."
 
 
 def check_telegram_user_permission(mapping: Dict[str, Any], doctype: str) -> Tuple[bool, str]:
@@ -128,7 +132,7 @@ def check_assigned_approver(doc, erp_user: str, doctype: str) -> Tuple[bool, str
         return True, ""
     except Exception as e:
         logger.warning("Error in check_assigned_approver: %s", e)
-        return True, ""
+        return False, "Unable to verify approver permissions."
 
 
 def check_duplicate_or_terminal_state(doc, doctype: str) -> Tuple[bool, str]:
@@ -170,20 +174,27 @@ def apply_workflow_action(doc, action: str, erp_user: str) -> Tuple[bool, str]:
     """
     try:
         import frappe
-        import frappe.workflow
+        import frappe.model.workflow as model_workflow
+
+        # Real Frappe places get_workflow_name & get_transitions in frappe.model.workflow;
+        # mock test harnesses may place them on frappe.workflow.
+        wf_api = model_workflow if hasattr(model_workflow, "get_workflow_name") else getattr(frappe, "workflow", None)
+        if not wf_api or not hasattr(wf_api, "get_workflow_name"):
+            return False, "No workflow configured"
 
         doctype = doc.doctype
-        workflow_name = frappe.workflow.get_workflow_name(doctype)
+        workflow_name = wf_api.get_workflow_name(doctype)
         if not workflow_name:
             return False, "No workflow configured"
 
-        # Check available transitions for the user
-        transitions = frappe.workflow.get_transitions(doc)
+        # Set user BEFORE calling get_transitions so Frappe evaluates the approver's roles (not Guest)
+        frappe.set_user(erp_user)
+        transitions = wf_api.get_transitions(doc)
         target_action = None
 
         # Look for matching transition action based on approve / reject
         for t in transitions:
-            t_action = t.get("action", "").lower()
+            t_action = (t.get("action") or "").lower()
             if action == "approve" and t_action in ("approve", "submit", "accept", "pass"):
                 target_action = t.get("action")
                 break
@@ -198,8 +209,7 @@ def apply_workflow_action(doc, action: str, erp_user: str) -> Tuple[bool, str]:
                 f"Available actions: {allowed_actions}"
             )
 
-        frappe.set_user(erp_user)
-        frappe.model.workflow.apply_workflow(doc, target_action)
+        model_workflow.apply_workflow(doc, target_action)
         return True, f"Workflow transition '{target_action}' applied successfully."
 
     except Exception as e:
@@ -221,13 +231,21 @@ def execute_standard_action(doc, action: str, erp_user: str, doctype: str) -> Tu
             doc.submit()
             return True, f"Purchase Order {doc.name} submitted successfully."
         else:
-            # Rejection of Purchase Order in Draft
-            doc.add_comment("Comment", f"Purchase Order rejected via Telegram by {erp_user}.")
+            # Rejection of Purchase Order in Draft:
+            # Verify write permission explicitly and persist Cancelled status without
+            # PurchaseOrder.validate() -> set_status() resetting status back to "Draft".
+            if not frappe.has_permission("Purchase Order", ptype="write", user=erp_user):
+                raise frappe.PermissionError(
+                    f"User {erp_user} does not have write permission to reject Purchase Order {doc.name}."
+                )
+            if hasattr(doc, "flags") and doc.flags is not None:
+                doc.flags.telegram_notified = True
             doc.status = "Cancelled"
-            try:
+            if hasattr(doc, "db_set") and callable(doc.db_set):
+                doc.db_set("status", "Cancelled", update_modified=True)
+            else:
                 doc.save(ignore_permissions=False)
-            except Exception:
-                pass
+            doc.add_comment("Comment", f"Purchase Order rejected via Telegram by {html.escape(str(erp_user))}.")
             return True, f"Purchase Order {doc.name} marked as rejected."
 
     elif doctype == "Leave Application":
@@ -310,9 +328,12 @@ def process_approval_action(
         return {"success": False, "status_code": "FORBIDDEN", "message": perm_msg}
 
     erp_user = mapping.get("user")
+    prev_user = None
 
     try:
         import frappe
+
+        prev_user = getattr(getattr(frappe, "session", None), "user", None)
 
         # 4. Fetch the document
         if not frappe.db.exists(doctype, docname):
@@ -363,11 +384,13 @@ def process_approval_action(
         # 8. Record audit comment on document
         action_label = "Approved" if action == "approve" else "Rejected"
         timestamp_str = frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M:%S")
-        tg_user_display = f"@{telegram_username}" if telegram_username else "N/A"
+        safe_erp_user = html.escape(str(erp_user or ""))
+        tg_user_display = f"@{html.escape(str(telegram_username))}" if telegram_username else "N/A"
+        safe_chat_id = html.escape(str(telegram_chat_id or ""))
         comment_text = (
             f"<b>{action_label} via Telegram</b><br>"
-            f"ERPNext User: {erp_user}<br>"
-            f"Telegram User: {tg_user_display} (ID: {telegram_chat_id})<br>"
+            f"ERPNext User: {safe_erp_user}<br>"
+            f"Telegram User: {tg_user_display} (ID: {safe_chat_id})<br>"
             f"Timestamp: {timestamp_str}"
         )
         try:
@@ -399,9 +422,21 @@ def process_approval_action(
         }
 
     except frappe.ValidationError as ve:
+        if hasattr(frappe.db, "rollback"):
+            frappe.db.rollback()
         return {"success": False, "status_code": "VALIDATION_ERROR", "message": str(ve)}
     except frappe.PermissionError as pe:
+        if hasattr(frappe.db, "rollback"):
+            frappe.db.rollback()
         return {"success": False, "status_code": "PERMISSION_ERROR", "message": str(pe)}
     except Exception as e:
         logger.exception("Unexpected error processing approval action: %s", e)
+        if hasattr(frappe.db, "rollback"):
+            frappe.db.rollback()
         return {"success": False, "status_code": "ERROR", "message": str(e)}
+    finally:
+        if prev_user and hasattr(frappe, "set_user"):
+            try:
+                frappe.set_user(prev_user)
+            except Exception:
+                pass

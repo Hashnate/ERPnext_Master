@@ -4,6 +4,7 @@ Scans for overdue sales invoices and alerts management, accounts team, and optio
 """
 
 import logging
+import os
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -124,12 +125,12 @@ def send_overdue_invoice_reminders():
 
         # 1. Internal Telegram alert to Accounts and Owner
         internal_recipients = set()
-        accounts_chat = getattr(settings, "accounts_chat_id", None)
-        owner_chat = getattr(settings, "owner_chat_id", None)
+        accounts_chat = getattr(settings, "accounts_chat_id", None) or os.environ.get("TELEGRAM_ACCOUNTS_CHAT_ID", "")
+        owner_chat = getattr(settings, "owner_chat_id", None) or os.environ.get("TELEGRAM_OWNER_CHAT_ID", "")
 
-        if accounts_chat:
+        if accounts_chat and str(accounts_chat).strip():
             internal_recipients.add(str(accounts_chat).strip())
-        if owner_chat:
+        if owner_chat and str(owner_chat).strip():
             internal_recipients.add(str(owner_chat).strip())
 
         if not internal_recipients:

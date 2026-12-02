@@ -140,9 +140,11 @@ def send_expense_approval_notification(doc):
                 email_recipients.append(approver_user)
 
         if email_recipients:
+            import html
+            emp_display = getattr(doc, 'employee_name', None) or getattr(doc, 'employee', 'N/A')
             details_html = (
-                f"<p><b>Expense Claim:</b> {doc.name}<br>"
-                f"<b>Employee:</b> {getattr(doc, 'employee_name', getattr(doc, 'employee', 'N/A'))}<br>"
+                f"<p><b>Expense Claim:</b> {html.escape(str(doc.name))}<br>"
+                f"<b>Employee:</b> {html.escape(str(emp_display))}<br>"
                 f"<b>Amount:</b> {getattr(doc, 'total_claimed_amount', 0.0):,.2f}</p>"
             )
             send_approval_request_email(

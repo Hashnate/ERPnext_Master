@@ -4,6 +4,7 @@ Aggregates sales, collections, purchases, and pending approvals for the business
 """
 
 import logging
+import os
 from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
@@ -70,17 +71,22 @@ def get_daily_metrics(today_str: str) -> Dict[str, Any]:
             metrics["po_count"] = pos[0].get("cnt", 0)
             metrics["po_total"] = float(pos[0].get("total", 0.0))
 
-        # 4. Pending Approvals
+        # 4. Pending Approvals (guard HRMS DocTypes if HRMS app is not installed)
         metrics["pending_po"] = frappe.db.count("Purchase Order", filters={"docstatus": 0})
-        metrics["pending_leaves"] = frappe.db.count(
-            "Leave Application", filters={"docstatus": 0, "status": "Open"}
-        )
-        metrics["pending_expenses"] = frappe.db.count(
-            "Expense Claim", filters={"docstatus": 0, "approval_status": "Draft"}
-        )
+        for metric_key, dt_name, dt_filters in (
+            ("pending_leaves", "Leave Application", {"docstatus": 0, "status": "Open"}),
+            ("pending_expenses", "Expense Claim", {"docstatus": 0, "approval_status": "Draft"}),
+        ):
+            try:
+                if frappe.db.exists("DocType", dt_name):
+                    metrics[metric_key] = frappe.db.count(dt_name, filters=dt_filters)
+            except Exception as hrms_err:
+                logger.debug("Skipping %s pending count: %s", dt_name, hrms_err)
 
-        # Get default company currency
+        # Get default company currency (user default, then Global Defaults fallback)
         default_company = frappe.defaults.get_user_default("company")
+        if not default_company and hasattr(frappe.db, "get_single_value"):
+            default_company = frappe.db.get_single_value("Global Defaults", "default_company")
         if default_company:
             comp_curr = frappe.db.get_value("Company", default_company, "default_currency")
             if comp_curr:
@@ -122,8 +128,8 @@ def get_summary_recipients() -> List[str]:
         import frappe
 
         settings = frappe.get_single("Telegram Settings")
-        owner_id = getattr(settings, "owner_chat_id", None)
-        if owner_id:
+        owner_id = getattr(settings, "owner_chat_id", None) or os.environ.get("TELEGRAM_OWNER_CHAT_ID", "")
+        if owner_id and str(owner_id).strip():
             recipients.add(str(owner_id).strip())
 
         mapped = frappe.get_all(
@@ -211,6 +217,7 @@ def send_daily_summary():
                         emails.append(user_email)
                 except Exception:
                     pass
+        emails = list(dict.fromkeys(emails))
         if emails:
             email_subject = f"Daily Business Summary - {today_str}"
             email_body = text.replace("\n", "<br>")

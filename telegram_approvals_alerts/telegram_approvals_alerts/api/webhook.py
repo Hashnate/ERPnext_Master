@@ -4,11 +4,14 @@ Receives incoming updates from Telegram Bot API securely.
 """
 
 import hmac
+import html
 import json
 import logging
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+TELEGRAM_MAX_MESSAGE_LENGTH = 4096
 
 
 def validate_secret_token(configured_secret: Optional[str], header_token: Optional[str]) -> bool:
@@ -93,7 +96,19 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
 
     callback_id = callback_query.get("id")
     from_user = callback_query.get("from") or {}
-    from_id = str(from_user.get("id"))
+    raw_from_id = from_user.get("id")
+    if raw_from_id is None or str(raw_from_id).strip() == "":
+        client.answer_callback_query(
+            callback_id,
+            text="⛔ Access Denied: Missing Telegram sender identity.",
+            show_alert=True,
+        )
+        return {
+            "success": False,
+            "status_code": "UNAUTHORIZED",
+            "message": "Missing Telegram sender identity.",
+        }
+    from_id = str(raw_from_id).strip()
     username = from_user.get("username", "")
     raw_data = callback_query.get("data", "")
     message = callback_query.get("message") or {}
@@ -111,6 +126,28 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
             show_alert=True,
         )
         return {"status": "ignored", "reason": "invalid_payload"}
+
+    # Replay / duplicate callback_query.id check when Frappe Redis cache is available
+    try:
+        import frappe
+
+        if callback_id and hasattr(frappe, "cache") and callable(frappe.cache):
+            cache = frappe.cache()
+            cache_key = f"tg_cb_seen:{callback_id}"
+            if cache.get_value(cache_key):
+                client.answer_callback_query(
+                    callback_id,
+                    text="⚠️ Duplicate callback already processed.",
+                    show_alert=True,
+                )
+                return {
+                    "success": False,
+                    "status_code": "ALREADY_PROCESSED",
+                    "message": "Duplicate callback query ignored.",
+                }
+            cache.set_value(cache_key, 1, expires_in_sec=300)
+    except Exception:
+        pass
 
     # Process approval or rejection action
     result = process_approval_action(
@@ -147,20 +184,23 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
 
         # Edit Telegram message to lock buttons and show who approved
         if chat_id and message_id:
-            import html
             import frappe
             now_str = frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M:%S")
             user_display = f"@{html.escape(username)}" if username else f"User {html.escape(str(from_id))}"
-            safe_original = html.escape(original_text)
             safe_user = html.escape(str(result.get('user') or ''))
-            updated_text = (
-                f"{safe_original}\n\n"
+            footer = (
+                f"\n\n"
                 f"━━━━━━━━━━━━━━━━━━━\n"
                 f"<b>Decision:</b> {'✅ Approved' if action == 'approve' else '❌ Rejected'}\n"
                 f"<b>By:</b> {user_display} ({safe_user})\n"
                 f"<b>Time:</b> {now_str}"
             )
-            # Remove inline keyboard by passing reply_markup=None or empty
+            max_orig = TELEGRAM_MAX_MESSAGE_LENGTH - len(footer) - 10
+            safe_original = html.escape(original_text)
+            if len(safe_original) > max_orig > 0:
+                safe_original = safe_original[:max_orig] + "..."
+            updated_text = f"{safe_original}{footer}"
+            # Remove inline keyboard by passing empty inline_keyboard
             client.edit_message_text(
                 chat_id=chat_id,
                 message_id=message_id,
@@ -175,14 +215,17 @@ def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, A
             show_alert=True,
         )
         if chat_id and message_id:
-            import html
-            safe_original = html.escape(original_text)
             safe_msg = html.escape(res_msg)
+            footer = f"\n\n<i>[Action disabled: {safe_msg}]</i>"
+            max_orig = TELEGRAM_MAX_MESSAGE_LENGTH - len(footer) - 10
+            safe_original = html.escape(original_text)
+            if len(safe_original) > max_orig > 0:
+                safe_original = safe_original[:max_orig] + "..."
             # Clear buttons to stop further clicks
             client.edit_message_text(
                 chat_id=chat_id,
                 message_id=message_id,
-                text=f"{safe_original}\n\n<i>[Action disabled: {safe_msg}]</i>",
+                text=f"{safe_original}{footer}",
                 reply_markup={"inline_keyboard": []},
             )
     elif status_code in ("UNAUTHORIZED", "FORBIDDEN", "NOT_ASSIGNED_APPROVER"):
@@ -214,9 +257,11 @@ def handle_text_message(message: Dict[str, Any], client) -> Dict[str, Any]:
         return {"status": "no_chat_id"}
 
     if text.startswith("/start"):
+        safe_name = html.escape(str(first_name or "User"))
+        safe_chat_id = html.escape(str(chat_id))
         reply = (
-            f"👋 <b>Welcome {first_name}!</b>\n\n"
-            f"Your Telegram Chat ID is: <code>{chat_id}</code>\n\n"
+            f"👋 <b>Welcome {safe_name}!</b>\n\n"
+            f"Your Telegram Chat ID is: <code>{safe_chat_id}</code>\n\n"
             f"To receive approvals and business alerts, copy this ID and give it to your "
             f"ERPNext Administrator to configure in <b>Telegram User Mapping</b>."
         )
@@ -226,17 +271,19 @@ def handle_text_message(message: Dict[str, Any], client) -> Dict[str, Any]:
     elif text.startswith("/status"):
         from telegram_approvals_alerts.services.approval_service import get_mapped_telegram_user
 
+        safe_chat_id = html.escape(str(chat_id))
         mapping = get_mapped_telegram_user(str(chat_id))
         if mapping:
             po = "✅ Yes" if mapping.get("can_approve_po") else "❌ No"
             leave = "✅ Yes" if mapping.get("can_approve_leave") else "❌ No"
             exp = "✅ Yes" if mapping.get("can_approve_expense") else "❌ No"
             daily = "✅ Yes" if mapping.get("receive_daily_summary") else "❌ No"
+            safe_user = html.escape(str(mapping.get("user") or ""))
 
             reply = (
                 f"🔗 <b>Telegram Mapping Status: Active</b>\n\n"
-                f"<b>ERPNext User:</b> {mapping.get('user')}\n"
-                f"<b>Telegram Chat ID:</b> <code>{chat_id}</code>\n\n"
+                f"<b>ERPNext User:</b> {safe_user}\n"
+                f"<b>Telegram Chat ID:</b> <code>{safe_chat_id}</code>\n\n"
                 f"<b>Approval Permissions:</b>\n"
                 f"• Purchase Orders: {po}\n"
                 f"• Leave Applications: {leave}\n"
@@ -246,7 +293,7 @@ def handle_text_message(message: Dict[str, Any], client) -> Dict[str, Any]:
         else:
             reply = (
                 f"⚠️ <b>Account Not Linked</b>\n\n"
-                f"Your Chat ID <code>{chat_id}</code> is not currently mapped to an active ERPNext user."
+                f"Your Chat ID <code>{safe_chat_id}</code> is not currently mapped to an active ERPNext user."
             )
         client.send_message(chat_id=chat_id, text=reply)
         return {"status": "handled_status"}
@@ -267,7 +314,7 @@ def handle_text_message(message: Dict[str, Any], client) -> Dict[str, Any]:
 
 try:
     import frappe
-    whitelist_decorator = frappe.whitelist(allow_guest=True)
+    whitelist_decorator = frappe.whitelist(allow_guest=True, methods=["POST"])
 except Exception:
     def whitelist_decorator(fn):
         return fn
@@ -286,12 +333,14 @@ def telegram_webhook():
 
     from telegram_approvals_alerts.services.telegram_service import (
         TelegramBotClient,
+        get_telegram_settings,
         get_webhook_secret,
         log_telegram_event,
     )
 
     # 1. Validate Secret Token Header
-    configured_secret = get_webhook_secret()
+    settings = get_telegram_settings()
+    configured_secret = get_webhook_secret(settings)
     header_secret = None
     if hasattr(frappe, "get_request_header") and callable(frappe.get_request_header):
         header_secret = frappe.get_request_header("X-Telegram-Bot-Api-Secret-Token")
@@ -315,6 +364,10 @@ def telegram_webhook():
         )
         frappe.response["http_status_code"] = 401
         return {"status": "error", "message": "Unauthorized"}
+
+    # Check if integration is explicitly disabled
+    if settings is not None and getattr(settings, "enabled", 1) in (0, "0", False):
+        return {"status": "ignored", "message": "integration_disabled"}
 
     # 2. Extract Update Data
     update_data = get_request_data()

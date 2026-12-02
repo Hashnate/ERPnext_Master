@@ -81,17 +81,26 @@ def on_purchase_order_insert(doc, method=None):
 
 
 def on_purchase_order_update(doc, method=None):
-    """Triggered on Purchase Order update if still in draft."""
-    # Only notify if draft and not already notified in this request
+    """Triggered on Purchase Order update if still in draft and not cancelled/closed."""
+    # Only notify if draft, active, and not already notified in this request
     flags = getattr(doc, "flags", None)
-    if getattr(doc, "docstatus", 0) == 0 and not getattr(flags, "telegram_notified", False):
+    status = getattr(doc, "status", "Draft")
+    if (
+        getattr(doc, "docstatus", 0) == 0
+        and status not in ("Cancelled", "Closed")
+        and not getattr(flags, "telegram_notified", False)
+    ):
         send_po_approval_notification(doc)
 
 
 def send_po_approval_notification(doc):
     """Send Telegram message with inline buttons and internal email to approvers."""
     try:
+        import html
         import frappe
+
+        if getattr(doc, "docstatus", 0) != 0 or getattr(doc, "status", "Draft") in ("Cancelled", "Closed"):
+            return
 
         # Check toggle in Telegram Settings
         settings = frappe.get_single("Telegram Settings")
@@ -147,9 +156,10 @@ def send_po_approval_notification(doc):
         # Dispatch internal email alert to approvers
         if email_recipients:
             details_html = (
-                f"<p><b>PO:</b> {doc.name}<br>"
-                f"<b>Supplier:</b> {getattr(doc, 'supplier', 'N/A')}<br>"
-                f"<b>Total:</b> {getattr(doc, 'currency', 'USD')} {getattr(doc, 'grand_total', 0.0):,.2f}</p>"
+                f"<p><b>PO:</b> {html.escape(str(doc.name))}<br>"
+                f"<b>Supplier:</b> {html.escape(str(getattr(doc, 'supplier', 'N/A')))}<br>"
+                f"<b>Total:</b> {html.escape(str(getattr(doc, 'currency', 'USD')))} "
+                f"{getattr(doc, 'grand_total', 0.0):,.2f}</p>"
             )
             send_approval_request_email(
                 recipients=email_recipients,

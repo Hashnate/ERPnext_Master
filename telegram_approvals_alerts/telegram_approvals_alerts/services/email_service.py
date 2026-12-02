@@ -4,6 +4,7 @@ Leverages ERPNext's native frappe.sendmail and Email Account configurations.
 Never hardcodes SMTP credentials.
 """
 
+import html
 import logging
 from typing import Any, Dict, List, Optional, Tuple, Union
 
@@ -121,16 +122,19 @@ def send_approval_confirmation_email(
 
     status_str = "Approved" if action.lower() == "approve" else "Rejected"
     status_color = "#28a745" if action.lower() == "approve" else "#dc3545"
+    safe_doctype = html.escape(str(doctype))
+    safe_docname = html.escape(str(docname))
+    safe_approver = html.escape(str(approver_user))
 
     subject = f"[{status_str}] {doctype} {docname} updated via Telegram"
     message = f"""
     <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
         <h2 style="color: {status_color};">Document {status_str}</h2>
-        <p>Your <b>{doctype}</b> <code>{docname}</code> has been <b>{status_str.lower()}</b> via Telegram.</p>
+        <p>Your <b>{safe_doctype}</b> <code>{safe_docname}</code> has been <b>{status_str.lower()}</b> via Telegram.</p>
         <table style="width: 100%; border-collapse: collapse; margin-top: 15px;">
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd; background: #f9f9f9; width: 30%;"><b>Document:</b></td>
-                <td style="padding: 8px; border: 1px solid #ddd;">{doctype} - {docname}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">{safe_doctype} - {safe_docname}</td>
             </tr>
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd; background: #f9f9f9;"><b>Action Taken:</b></td>
@@ -138,7 +142,7 @@ def send_approval_confirmation_email(
             </tr>
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd; background: #f9f9f9;"><b>Approver:</b></td>
-                <td style="padding: 8px; border: 1px solid #ddd;">{approver_user}</td>
+                <td style="padding: 8px; border: 1px solid #ddd;">{safe_approver}</td>
             </tr>
             <tr>
                 <td style="padding: 8px; border: 1px solid #ddd; background: #f9f9f9;"><b>Channel:</b></td>
@@ -167,11 +171,12 @@ def send_approval_request_email(
     details_html: str,
 ) -> Tuple[bool, str]:
     """Send internal email alert when a document requires approval."""
+    safe_doctype = html.escape(str(doctype))
     subject = f"Approval Required: {doctype} {docname}"
     message = f"""
     <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
         <h2 style="color: #007bff;">Approval Required</h2>
-        <p>A new <b>{doctype}</b> requires your review and approval:</p>
+        <p>A new <b>{safe_doctype}</b> requires your review and approval:</p>
         {details_html}
         <p style="margin-top: 15px;">
             You can approve or reject this directly from your Telegram app or by logging into ERPNext.
@@ -208,13 +213,18 @@ def send_customer_overdue_email(
     except Exception:
         return False, "Could not verify customer email reminder toggle."
 
+    safe_customer = html.escape(str(customer_name))
+    safe_invoice = html.escape(str(invoice_name))
+    safe_due = html.escape(str(due_date))
+    safe_currency = html.escape(str(currency))
+
     subject = f"Friendly Payment Reminder: Invoice {invoice_name} is Overdue"
     message = f"""
     <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-        <p>Dear {customer_name},</p>
+        <p>Dear {safe_customer},</p>
         <p>
-            This is a friendly reminder that invoice <b>{invoice_name}</b>, which was due on <b>{due_date}</b>,
-            currently has an outstanding balance of <b>{currency} {outstanding_amount:,.2f}</b> ({overdue_days} days overdue).
+            This is a friendly reminder that invoice <b>{safe_invoice}</b>, which was due on <b>{safe_due}</b>,
+            currently has an outstanding balance of <b>{safe_currency} {outstanding_amount:,.2f}</b> ({overdue_days} days overdue).
         </p>
         <p>
             If payment has already been sent, please disregard this notice. Otherwise, please arrange for payment at your earliest convenience.
