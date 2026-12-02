@@ -99,6 +99,15 @@ def _fetch_invoice_rows(doctype: str, filters: frappe._dict, vat_accounts: dict)
 		if abs(remaining) > 1e-6:
 			unallocated_tax_by_invoice[parent] = remaining
 
+	eligible_net_by_invoice: dict[str, float] = {}
+	eligible_count_by_invoice: dict[str, int] = {}
+	for item in items:
+		if not (item.get("is_exempt") or 0) and not (item.get("is_zero_rated") or 0) and not flt(item.get("tax_amount")):
+			eligible_net_by_invoice[item.parent] = eligible_net_by_invoice.get(item.parent, 0.0) + abs(
+				flt(item.base_net_amount)
+			)
+			eligible_count_by_invoice[item.parent] = eligible_count_by_invoice.get(item.parent, 0) + 1
+
 	rows = []
 	for item in items:
 		inv = invoice_map[item.parent]
@@ -106,7 +115,12 @@ def _fetch_invoice_rows(doctype: str, filters: frappe._dict, vat_accounts: dict)
 		is_zero_rated = item.get("is_zero_rated") or 0
 		vat_amt = flt(item.get("tax_amount"))
 		if not vat_amt and not is_exempt and not is_zero_rated and item.parent in unallocated_tax_by_invoice:
-			vat_amt = unallocated_tax_by_invoice.pop(item.parent)
+			total_unallocated = unallocated_tax_by_invoice[item.parent]
+			eligible_net = eligible_net_by_invoice.get(item.parent, 0.0)
+			if eligible_net > 0:
+				vat_amt = total_unallocated * (abs(flt(item.base_net_amount)) / eligible_net)
+			else:
+				vat_amt = total_unallocated / max(eligible_count_by_invoice.get(item.parent, 1), 1)
 		rows.append(
 			{
 				"net_amount": flt(item.base_net_amount),

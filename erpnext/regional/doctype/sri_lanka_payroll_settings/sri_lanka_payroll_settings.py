@@ -36,18 +36,21 @@ class SriLankaPayrollSettings(Document):
 			("etf_employer_rate", "ETF Employer Rate"),
 			("non_resident_apit_rate", "Non-Resident APIT Rate"),
 		):
-			if flt(self.get(fieldname)) < 0:
-				frappe.throw(_("{0} cannot be negative.").format(_(label)))
+			rate = flt(self.get(fieldname))
+			if rate < 0 or rate > 100:
+				frappe.throw(_("{0} must be between 0% and 100%.").format(_(label)))
 
 	def validate_apit_slabs(self):
 		slabs = sorted(self.get("apit_slabs") or [], key=lambda s: flt(s.from_amount))
 		for idx, slab in enumerate(slabs):
 			if flt(slab.from_amount) < 0:
 				frappe.throw(_("Row #{0}: From Amount cannot be negative.").format(slab.idx))
+			if flt(slab.to_amount) < 0:
+				frappe.throw(_("Row #{0}: To Amount cannot be negative.").format(slab.idx))
 			if flt(slab.to_amount) > 0 and flt(slab.to_amount) <= flt(slab.from_amount):
 				frappe.throw(_("Row #{0}: To Amount must be greater than From Amount.").format(slab.idx))
-			if flt(slab.tax_rate) < 0:
-				frappe.throw(_("Row #{0}: Tax Rate cannot be negative.").format(slab.idx))
+			if flt(slab.tax_rate) < 0 or flt(slab.tax_rate) > 100:
+				frappe.throw(_("Row #{0}: Tax Rate must be between 0% and 100%.").format(slab.idx))
 			if idx > 0 and flt(slabs[idx - 1].to_amount) == 0:
 				frappe.throw(_("Only the highest APIT slab can have To Amount set to 0 (open-ended)."))
 			if idx > 0 and flt(slabs[idx - 1].to_amount) > flt(slab.from_amount):

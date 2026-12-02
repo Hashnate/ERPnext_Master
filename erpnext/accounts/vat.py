@@ -167,7 +167,10 @@ def validate_vat_report_filters(filters, report_name: str = "VAT Return"):
 	filters = frappe._dict(filters or {})
 	from_date = filters.get("from_date")
 	to_date = filters.get("to_date")
-	if from_date and to_date and getdate(from_date) > getdate(to_date):
+	if not from_date or not to_date:
+		frappe.throw(_("From Date and To Date are required"))
+
+	if getdate(from_date) > getdate(to_date):
 		frappe.throw(_("From Date must be before To Date"))
 
 	if not filters.get("company"):
@@ -208,7 +211,11 @@ def update_itemised_tax_data(doc):
 	if not meta.has_field("tax_rate"):
 		return
 
-	itemised_tax = get_itemised_tax(doc)
+	try:
+		itemised_tax = get_itemised_tax(doc, with_tax_account=True)
+	except TypeError:
+		itemised_tax = get_itemised_tax(doc)
+	vat_accounts = get_vat_accounts(doc.company) if getattr(doc, "company", None) else {}
 	export_flag = is_export_invoice(doc)
 
 	for row in doc.items:
@@ -218,6 +225,9 @@ def update_itemised_tax_data(doc):
 
 		if itemised_tax.get(item_code):
 			for tax in itemised_tax[item_code].values():
+				tax_account = tax.get("tax_account")
+				if vat_accounts and tax_account and tax_account not in vat_accounts:
+					continue
 				rate = flt(tax.get("tax_rate", 0), row.precision("tax_rate"))
 				tax_amount += flt((row.net_amount * rate) / 100, row.precision("tax_amount"))
 				tax_rate += rate

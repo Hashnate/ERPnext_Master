@@ -44,13 +44,25 @@ class SriLankaPayrollEntry(Document):
 			frappe.throw(_("From Date must be before or equal to To Date."))
 
 	def validate_employees(self):
+		employees = self.get("employees") or []
+		if not employees:
+			frappe.throw(_("At least one employee row is required."))
+
 		seen: set[str] = set()
-		for row in self.get("employees") or []:
+		for row in employees:
 			if not row.employee:
 				frappe.throw(_("Row #{0}: Employee is required.").format(row.idx))
 			if row.employee in seen:
 				frappe.throw(_("Row #{0}: Duplicate employee {1} in payroll run.").format(row.idx, row.employee))
 			seen.add(row.employee)
+
+			emp_company = frappe.db.get_value("Employee", row.employee, "company")
+			if emp_company and self.company and emp_company != self.company:
+				frappe.throw(
+					_("Row #{0}: Employee {1} belongs to company {2}, not {3}.").format(
+						row.idx, row.employee, emp_company, self.company
+					)
+				)
 
 			for fieldname, label in (
 				("basic_salary", "Basic Salary"),
@@ -126,10 +138,25 @@ class SriLankaPayrollEntry(Document):
 			required.append(("etf_payable_account", "ETF Payable Account"))
 		if flt(self.total_apit) > 0:
 			required.append(("apit_payable_account", "APIT / PAYE Payable Account"))
+		if flt(self.total_other_deductions) > 0:
+			required.append(("other_deductions_account", "Other Deductions Account"))
 
 		for fieldname, label in required:
-			if not self.get(fieldname):
+			account = self.get(fieldname)
+			if not account:
 				frappe.throw(_("{0} is required when Post Accounting Journal Entry is enabled.").format(_(label)))
+
+			acct_info = frappe.get_cached_value("Account", account, ["company", "is_group"])
+			if acct_info:
+				acct_company, is_group = acct_info
+				if acct_company and self.company and acct_company != self.company:
+					frappe.throw(
+						_("{0} ({1}) does not belong to company {2}.").format(
+							_(label), account, self.company
+						)
+					)
+				if is_group:
+					frappe.throw(_("{0} ({1}) cannot be a group account.").format(_(label), account))
 
 	def make_journal_entry(self):
 		accounts = build_payroll_journal_accounts(self)
@@ -198,7 +225,11 @@ class SriLankaPayrollEntry(Document):
 			bank_code = emp.sri_lanka_bank_code or (
 				frappe.db.get_value("Bank", emp.bank_name, "sri_lanka_bank_code") if emp.bank_name else ""
 			)
-			basic = flt(emp.sri_lanka_basic_salary) or flt(emp.ctc)
+			basic = (
+				flt(emp.sri_lanka_basic_salary)
+				if emp.get("sri_lanka_basic_salary") is not None
+				else flt(emp.ctc)
+			)
 			self.append(
 				"employees",
 				{

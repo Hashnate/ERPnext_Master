@@ -53,6 +53,10 @@ def _clean_digits(value: str | None) -> str:
 	return "".join(ch for ch in str(value or "").strip() if ch.isdigit())
 
 
+def _has_non_numeric_chars(value: str | None) -> bool:
+	return any(not (ch.isdigit() or ch in (" ", "-")) for ch in str(value or "").strip())
+
+
 def _clean_text(value: str | None, max_len: int) -> str:
 	cleaned = " ".join(str(value or "").replace("\r", " ").replace("\n", " ").split())
 	return cleaned[:max_len]
@@ -93,16 +97,16 @@ def validate_payment_batch(
 		errors.append(_("Company name is required."))
 
 	comp_bank = _clean_digits(header.company_bank_code)
-	if len(comp_bank) != 4:
+	if _has_non_numeric_chars(header.company_bank_code) or len(comp_bank) != 4:
 		errors.append(_("Company Bank Code must be a 4-digit numeric SLIPS code."))
 
 	comp_branch = _clean_digits(header.company_branch_code)
-	if len(comp_branch) != 3:
+	if _has_non_numeric_chars(header.company_branch_code) or len(comp_branch) != 3:
 		errors.append(_("Company Branch Code must be a 3-digit numeric SLIPS code."))
 
 	comp_acct = _clean_digits(header.company_account_no)
-	if not comp_acct:
-		errors.append(_("Company Bank Account Number is required."))
+	if not comp_acct or _has_non_numeric_chars(header.company_account_no) or len(comp_acct) > 20:
+		errors.append(_("Valid numeric Company Bank Account Number is required."))
 	elif is_slips and len(comp_acct) > 12:
 		errors.append(_("Company Bank Account Number '{0}' exceeds 12 digits required by SLIPS.").format(header.company_account_no))
 
@@ -120,17 +124,17 @@ def validate_payment_batch(
 			errors.append(_("Row #{0}: Payee Name is required.").format(row_no))
 
 		bank_code = _clean_digits(row.bank_code)
-		if len(bank_code) != 4:
+		if _has_non_numeric_chars(row.bank_code) or len(bank_code) != 4:
 			errors.append(_("Row #{0}: Bank Code '{1}' must be 4 digits.").format(row_no, row.bank_code))
 
 		branch_code = _clean_digits(row.branch_code)
-		if len(branch_code) != 3:
+		if _has_non_numeric_chars(row.branch_code) or len(branch_code) != 3:
 			errors.append(
 				_("Row #{0}: Branch Code '{1}' must be 3 digits.").format(row_no, row.branch_code)
 			)
 
 		acct_no = _clean_digits(row.account_no)
-		if not acct_no or len(acct_no) > 20:
+		if not acct_no or _has_non_numeric_chars(row.account_no) or len(acct_no) > 20:
 			errors.append(_("Row #{0}: Valid numeric Account Number is required.").format(row_no))
 		elif is_slips and len(acct_no) > 12:
 			errors.append(
@@ -367,8 +371,14 @@ def generate_payment_order_bank_file(payment_order_name: str, bank_format: str =
 	po = frappe.get_doc("Payment Order", payment_order_name)
 	po.check_permission("read")
 
+	if po.docstatus == 2:
+		frappe.throw(_("Cannot generate bank payment file for cancelled Payment Order {0}.").format(po.name))
+
 	if get_region(po.company) != COUNTRY_NAME:
 		frappe.throw(_("Bank payment file generation is only enabled for Sri Lanka companies."))
+
+	if not po.get("company_bank_account"):
+		frappe.throw(_("Please select a Company Bank Account on Payment Order {0}.").format(po.name))
 
 	header = _get_company_bank_header(
 		company=po.company,

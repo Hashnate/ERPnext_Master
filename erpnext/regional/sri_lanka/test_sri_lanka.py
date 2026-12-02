@@ -141,10 +141,14 @@ from erpnext.accounts.vat import (  # noqa: E402
 from erpnext.regional.doctype.sri_lanka_payroll_entry.sri_lanka_payroll_entry import (  # noqa: E402
 	SriLankaPayrollEntry,
 )
+from erpnext.regional.doctype.sri_lanka_payroll_settings.sri_lanka_payroll_settings import (  # noqa: E402
+	SriLankaPayrollSettings,
+)
 from erpnext.regional.sri_lanka.bank_payment import (  # noqa: E402
 	BankPaymentHeader,
 	BankPaymentRow,
 	generate_bank_payment_file,
+	generate_payment_order_bank_file,
 	generate_sri_lanka_payroll_bank_file,
 	validate_payment_batch,
 )
@@ -930,6 +934,155 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 			printable_fields,
 			["employee", "employee_name", "gross_pay", "epf_employee", "apit_tax", "net_pay"],
 		)
+
+	def test_sri_lanka_payroll_settings_rejects_negative_to_amount_and_over_100_rates(self):
+		bad_rate = SriLankaPayrollSettings(
+			{
+				"company": "Lanka Co",
+				"epf_employee_rate": 120.0,
+				"epf_employer_rate": 12.0,
+				"etf_employer_rate": 3.0,
+				"non_resident_apit_rate": 25.0,
+			}
+		)
+		bad_rate.is_new = lambda: True
+		with self.assertRaises(frappe.ValidationError):
+			bad_rate.validate()
+
+		bad_slab_to = SriLankaPayrollSettings(
+			{
+				"company": "Lanka Co",
+				"epf_employee_rate": 8.0,
+				"epf_employer_rate": 12.0,
+				"etf_employer_rate": 3.0,
+				"non_resident_apit_rate": 25.0,
+				"apit_slabs": [frappe._dict(idx=1, from_amount=0.0, to_amount=-500.0, tax_rate=6.0)],
+			}
+		)
+		bad_slab_to.is_new = lambda: True
+		with self.assertRaises(frappe.ValidationError):
+			bad_slab_to.validate()
+
+		bad_slab_rate = SriLankaPayrollSettings(
+			{
+				"company": "Lanka Co",
+				"epf_employee_rate": 8.0,
+				"epf_employer_rate": 12.0,
+				"etf_employer_rate": 3.0,
+				"non_resident_apit_rate": 25.0,
+				"apit_slabs": [frappe._dict(idx=1, from_amount=0.0, to_amount=100000.0, tax_rate=105.0)],
+			}
+		)
+		bad_slab_rate.is_new = lambda: True
+		with self.assertRaises(frappe.ValidationError):
+			bad_slab_rate.validate()
+
+	def test_sri_lanka_payroll_entry_rejects_empty_and_mismatched_company(self):
+		empty_entry = SriLankaPayrollEntry(
+			{
+				"company": "Lanka Co",
+				"posting_date": "2026-11-30",
+				"from_date": "2026-11-01",
+				"to_date": "2026-11-30",
+				"employees": [],
+			}
+		)
+		with self.assertRaises(frappe.ValidationError):
+			empty_entry.validate()
+
+		orig_get_value = frappe.db.get_value
+		try:
+			frappe.db.get_value = lambda dt, name, field=None: (
+				"Other Co" if (dt == "Employee" and name == "HR-EMP-9999" and field == "company") else None
+			)
+			mismatch_entry = SriLankaPayrollEntry(
+				{
+					"company": "Lanka Co",
+					"posting_date": "2026-11-30",
+					"from_date": "2026-11-01",
+					"to_date": "2026-11-30",
+					"employees": [frappe._dict(idx=1, employee="HR-EMP-9999", basic_salary=100000.0)],
+				}
+			)
+			with self.assertRaises(frappe.ValidationError):
+				mismatch_entry.validate()
+		finally:
+			frappe.db.get_value = orig_get_value
+
+	def test_bank_payment_rejects_non_numeric_codes_and_invalid_payment_order(self):
+		header = BankPaymentHeader(
+			company_name="Lanka Co",
+			company_bank_code="7010",
+			company_branch_code="001",
+			company_account_no="1234567890",
+			value_date="2026-11-25",
+			batch_reference="PAY-001",
+		)
+		alpha_rows = [
+			BankPaymentRow(
+				payee_name="Nimal Perera",
+				bank_code="AB1234",
+				branch_code="045",
+				account_no="1234567890",
+				amount=50000.0,
+				reference="SAL-001",
+				row_idx=1,
+			)
+		]
+		with self.assertRaises(frappe.ValidationError):
+			validate_payment_batch(header, alpha_rows)
+
+		long_company_header = BankPaymentHeader(
+			company_name="Lanka Co",
+			company_bank_code="7010",
+			company_branch_code="001",
+			company_account_no="123456789012345678901",
+			value_date="2026-11-25",
+			batch_reference="PAY-001",
+		)
+		valid_rows = [
+			BankPaymentRow(
+				payee_name="Nimal Perera",
+				bank_code="7010",
+				branch_code="045",
+				account_no="1234567890",
+				amount=50000.0,
+				reference="SAL-001",
+				row_idx=1,
+			)
+		]
+		with self.assertRaises(frappe.ValidationError):
+			validate_payment_batch(long_company_header, valid_rows, bank_format="COMBANK")
+
+		orig_get_doc = getattr(frappe, "get_doc", None)
+		try:
+			frappe.get_doc = lambda dt, name: frappe._dict(
+				name=name,
+				company="Lanka Co",
+				docstatus=1,
+				company_bank_account="",
+				check_permission=lambda p: True,
+			)
+			with self.assertRaises(frappe.ValidationError):
+				generate_payment_order_bank_file("PO-0001")
+
+			frappe.get_doc = lambda dt, name: frappe._dict(
+				name=name,
+				company="Lanka Co",
+				docstatus=2,
+				company_bank_account="ComBank Main",
+				check_permission=lambda p: True,
+			)
+			with self.assertRaises(frappe.ValidationError):
+				generate_payment_order_bank_file("PO-0002")
+		finally:
+			frappe.get_doc = orig_get_doc
+
+	def test_report_filter_validators_require_both_dates(self):
+		with self.assertRaises(frappe.ValidationError):
+			validate_vat_report_filters({"company": "Global Co", "from_date": "2026-11-01"}, "VAT Return")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_report_filters({"company": "Lanka Co", "to_date": "2026-11-30"}, "EPF C Form")
 
 
 if __name__ == "__main__":

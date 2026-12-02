@@ -14,7 +14,10 @@ def validate_sri_lanka_report_filters(filters, report_name: str):
 	filters = frappe._dict(filters or {})
 	from_date = filters.get("from_date")
 	to_date = filters.get("to_date")
-	if from_date and to_date and getdate(from_date) > getdate(to_date):
+	if not from_date or not to_date:
+		frappe.throw(_("From Date and To Date are required"))
+
+	if getdate(from_date) > getdate(to_date):
 		frappe.throw(_("From Date must be before To Date"))
 
 	if not filters.get("company"):
