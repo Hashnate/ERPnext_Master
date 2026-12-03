@@ -52,6 +52,13 @@ class _HttpSession:
             return json.loads(body)
 
 
+def _reload_fresh(frappe, doctype: str, name: str):
+    """Commit/refresh DB snapshot, clear per-doc cache, and load fresh doc."""
+    frappe.db.commit()
+    frappe.clear_document_cache(doctype, name)
+    return frappe.get_doc(doctype, name)
+
+
 def main() -> None:
     bench_sites = os.environ.get("SITES_PATH", "/home/frappe/frappe-bench/sites").strip() or "/home/frappe/frappe-bench/sites"
     site_name = os.environ.get("SITE_NAME", "frontend").strip() or "frontend"
@@ -150,10 +157,8 @@ def main() -> None:
         )["message"]
         assert res["result"]["success"] is True, f"PO reject failed: {res}"
 
-        frappe.db.commit()
-        frappe.clear_document_cache()
-        po_app_doc = frappe.get_doc("Purchase Order", po_approve.name)
-        po_rej_doc = frappe.get_doc("Purchase Order", po_reject.name)
+        po_app_doc = _reload_fresh(frappe, "Purchase Order", po_approve.name)
+        po_rej_doc = _reload_fresh(frappe, "Purchase Order", po_reject.name)
         assert po_app_doc.docstatus == 1, f"Expected PO docstatus 1, got {po_app_doc.docstatus}"
         assert po_rej_doc.status == "Cancelled", f"Expected PO status Cancelled, got {po_rej_doc.status}"
         assert frappe.db.exists(
@@ -202,10 +207,8 @@ def main() -> None:
         )["message"]
         assert res["result"]["success"] is True, f"Leave reject failed: {res}"
 
-        frappe.db.commit()
-        frappe.clear_document_cache()
-        la_app_doc = frappe.get_doc("Leave Application", la_approve.name)
-        la_rej_doc = frappe.get_doc("Leave Application", la_reject.name)
+        la_app_doc = _reload_fresh(frappe, "Leave Application", la_approve.name)
+        la_rej_doc = _reload_fresh(frappe, "Leave Application", la_reject.name)
         assert la_app_doc.docstatus == 1 and la_app_doc.status == "Approved", (
             f"Unexpected Leave approve state: docstatus={la_app_doc.docstatus}, status={la_app_doc.status}"
         )
@@ -270,10 +273,8 @@ def main() -> None:
         )["message"]
         assert res["result"]["success"] is True, f"Expense reject failed: {res}"
 
-        frappe.db.commit()
-        frappe.clear_document_cache()
-        ec_app_doc = frappe.get_doc("Expense Claim", ec_approve.name)
-        ec_rej_doc = frappe.get_doc("Expense Claim", ec_reject.name)
+        ec_app_doc = _reload_fresh(frappe, "Expense Claim", ec_approve.name)
+        ec_rej_doc = _reload_fresh(frappe, "Expense Claim", ec_reject.name)
         assert ec_app_doc.docstatus == 1 and ec_app_doc.approval_status == "Approved", (
             f"Unexpected Expense approve state: docstatus={ec_app_doc.docstatus}, approval_status={ec_app_doc.approval_status}"
         )
