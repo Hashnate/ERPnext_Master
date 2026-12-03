@@ -4,12 +4,19 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
 
 class VATSettings(Document):
 	def validate(self):
 		self.validate_company_unchanged()
+		self.validate_vat_rate()
 		self.validate_accounts()
+
+	def validate_vat_rate(self):
+		rate = flt(self.get("default_vat_rate"))
+		if rate < 0 or rate > 100:
+			frappe.throw(_("Default Standard VAT Rate (%) must be between 0 and 100."))
 
 	def validate_company_unchanged(self):
 		if not self.is_new() and self.has_value_changed("company"):

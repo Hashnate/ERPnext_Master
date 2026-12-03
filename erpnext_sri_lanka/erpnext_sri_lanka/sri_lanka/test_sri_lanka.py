@@ -132,13 +132,14 @@ _install_frappe_stub_if_missing()
 
 import frappe  # noqa: E402
 
-from erpnext.accounts.doctype.vat_settings.vat_settings import VATSettings  # noqa: E402
+from erpnext_sri_lanka.sri_lanka.doctype.vat_settings.vat_settings import VATSettings  # noqa: E402
 from erpnext_sri_lanka.sri_lanka.vat_core import (  # noqa: E402
 	_replace_or_insert_vat_sidebar_items,
+	sanitize_return_payment_schedule,
 	validate_vat_item_flags,
 	validate_vat_report_filters,
 )
-from erpnext.regional.doctype.sri_lanka_payroll_entry.sri_lanka_payroll_entry import (  # noqa: E402
+from erpnext_sri_lanka.sri_lanka.doctype.sri_lanka_payroll_entry.sri_lanka_payroll_entry import (  # noqa: E402
 	SriLankaPayrollEntry,
 )
 from erpnext_sri_lanka.sri_lanka.bank_payment import (  # noqa: E402
@@ -146,6 +147,7 @@ from erpnext_sri_lanka.sri_lanka.bank_payment import (  # noqa: E402
 	BankPaymentRow,
 	generate_bank_payment_file,
 	generate_sri_lanka_payroll_bank_file,
+	validate_bank_swift_number,
 	validate_payment_batch,
 )
 from erpnext_sri_lanka.sri_lanka.payroll import (  # noqa: E402
@@ -929,6 +931,58 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 		self.assertEqual(
 			printable_fields,
 			["employee", "employee_name", "gross_pay", "epf_employee", "apit_tax", "net_pay"],
+		)
+
+	def test_vat_settings_blocks_negative_rate(self):
+		doc = VATSettings.__new__(VATSettings)
+		doc.default_vat_rate = -5
+		with self.assertRaises(frappe.ValidationError):
+			doc.validate_vat_rate()
+		doc.default_vat_rate = 18
+		doc.validate_vat_rate()
+
+	def test_bank_swift_validation_iso_9362(self):
+		valid = frappe._dict(swift_number="cceylklx")
+		validate_bank_swift_number(valid)
+		self.assertEqual(valid.swift_number, "CCEYLKLX")
+
+		invalid = frappe._dict(swift_number="123")
+		with self.assertRaises(frappe.ValidationError):
+			validate_bank_swift_number(invalid)
+
+	def test_sanitize_return_payment_schedule(self):
+		row = frappe._dict(due_date=None, payment_amount=-100)
+		doc = frappe._dict(is_return=1, posting_date="2026-12-01", payment_schedule=[row])
+		sanitize_return_payment_schedule(doc)
+		self.assertEqual(row.due_date, "2026-12-01")
+
+	def test_apit_slabs_effective_date_filtering(self):
+		from erpnext_sri_lanka.sri_lanka.payroll import _filter_slabs_by_date
+
+		slabs = [
+			{"effective_from": "2025-01-01", "effective_to": "2025-03-31", "from_amount": 0, "to_amount": 100000, "tax_rate": 0},
+			{"effective_from": "2025-04-01", "effective_to": "", "from_amount": 0, "to_amount": 150000, "tax_rate": 0},
+		]
+		old_res = _filter_slabs_by_date(slabs, as_on_date="2025-02-15")
+		self.assertEqual(old_res[0]["to_amount"], 100000)
+		new_res = _filter_slabs_by_date(slabs, as_on_date="2026-12-01")
+		self.assertEqual(new_res[0]["to_amount"], 150000)
+
+	def test_missing_statutory_id_message(self):
+		from erpnext_sri_lanka.sri_lanka.payroll import get_missing_statutory_id_message
+
+		msg = get_missing_statutory_id_message(
+			[{"employee": "HR-EMP-00004", "nic_number": "", "epf_number": ""}],
+			require_epf=True,
+		)
+		self.assertIn("HR-EMP-00004", msg)
+		self.assertIn("NIC Number", msg)
+		self.assertIn("EPF Member No.", msg)
+		self.assertIsNone(
+			get_missing_statutory_id_message(
+				[{"employee": "HR-EMP-00001", "nic_number": "199012345678", "epf_number": "EPF-1"}],
+				require_epf=True,
+			)
 		)
 
 

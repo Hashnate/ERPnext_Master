@@ -5,11 +5,25 @@
  "editable_grid": 1,
  "engine": "InnoDB",
  "field_order": [
+  "effective_from",
+  "effective_to",
   "from_amount",
   "to_amount",
   "tax_rate"
  ],
  "fields": [
+  {
+   "fieldname": "effective_from",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Effective From"
+  },
+  {
+   "fieldname": "effective_to",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Effective To"
+  },
   {
    "default": "0",
    "fieldname": "from_amount",

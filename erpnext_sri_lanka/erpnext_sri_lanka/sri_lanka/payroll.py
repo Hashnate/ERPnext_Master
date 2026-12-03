@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, getdate
 
 from erpnext import get_region
 from erpnext_sri_lanka.sri_lanka.constants import (
@@ -240,25 +240,39 @@ def apply_sri_lanka_payroll_deductions(doc, method=None):
 		_upsert_deduction_row(doc, settings.epf_employee_component, epf_etf.epf_employee)
 
 	if settings.apit_component:
-		is_non_resident = bool(
-			doc.get("employee")
-			and frappe.db.get_value("Employee", doc.employee, "is_non_resident_for_apit")
-		)
+		emp_flags = (
+			frappe.db.get_value(
+				"Employee",
+				doc.employee,
+				["is_non_resident_for_apit", "nic_number", "epf_number"],
+				as_dict=True,
+			)
+			if doc.get("employee")
+			else {}
+		) or {}
+		is_non_resident = bool(emp_flags.get("is_non_resident_for_apit"))
+		missing_ids = [
+			label
+			for field, label in (("nic_number", _("NIC Number")), ("epf_number", _("EPF Member No.")))
+			if not (emp_flags.get(field) or "").strip()
+		]
+		if missing_ids and hasattr(frappe, "msgprint"):
+			frappe.msgprint(
+				_("Employee {0} is missing {1} required for Sri Lanka statutory reports.").format(
+					frappe.bold(doc.employee), ", ".join(missing_ids)
+				),
+				indicator="orange",
+				alert=True,
+			)
+
 		lump_sum = _get_lump_sum_earnings(doc)
 		regular_taxable = max(flt(doc.get("gross_pay")) - lump_sum, 0.0)
-		slabs = [
-			{"from_amount": s.from_amount, "to_amount": s.to_amount, "tax_rate": s.tax_rate}
-			for s in (settings.get("apit_slabs") or [])
-		]
-		non_res_rate = (
-			flt(settings.non_resident_apit_rate)
-			if settings.non_resident_apit_rate is not None
-			else DEFAULT_NON_RESIDENT_APIT_RATE
-		)
+		as_on_date = doc.get("posting_date") or doc.get("end_date") or doc.get("start_date")
+		slabs, non_res_rate = _extract_apit_settings(settings, as_on_date=as_on_date)
 		apit = calculate_apit_with_lump_sum(
 			regular_monthly_income=regular_taxable,
 			lump_sum_amount=lump_sum,
-			tax_slabs=slabs or None,
+			tax_slabs=slabs,
 			is_non_resident=is_non_resident,
 			non_resident_rate=non_res_rate,
 		)
@@ -313,14 +327,37 @@ def _recalculate_salary_slip_totals(doc):
 		doc.set_net_total_in_words()
 
 
-def _extract_apit_settings(settings) -> tuple[list[dict] | None, float]:
+def _filter_slabs_by_date(raw_slabs, as_on_date=None) -> list[dict]:
+	if not raw_slabs:
+		return []
+	target_date = getdate(as_on_date) if as_on_date else None
+	dated_matches = []
+	undated = []
+	for s in raw_slabs:
+		row = {
+			"from_amount": s.get("from_amount") if isinstance(s, dict) else s.from_amount,
+			"to_amount": s.get("to_amount") if isinstance(s, dict) else s.to_amount,
+			"tax_rate": s.get("tax_rate") if isinstance(s, dict) else s.tax_rate,
+		}
+		eff_from = s.get("effective_from") if isinstance(s, dict) else getattr(s, "effective_from", None)
+		eff_to = s.get("effective_to") if isinstance(s, dict) else getattr(s, "effective_to", None)
+		if not eff_from and not eff_to:
+			undated.append(row)
+			continue
+		if target_date:
+			if eff_from and target_date < getdate(eff_from):
+				continue
+			if eff_to and target_date > getdate(eff_to):
+				continue
+			dated_matches.append(row)
+	return dated_matches or undated
+
+
+def _extract_apit_settings(settings, as_on_date=None) -> tuple[list[dict] | None, float]:
 	if not settings:
 		return None, DEFAULT_NON_RESIDENT_APIT_RATE
 
-	slabs = [
-		{"from_amount": s.from_amount, "to_amount": s.to_amount, "tax_rate": s.tax_rate}
-		for s in (settings.get("apit_slabs") or [])
-	]
+	slabs = _filter_slabs_by_date(settings.get("apit_slabs") or [], as_on_date=as_on_date)
 	non_res_rate = (
 		flt(settings.non_resident_apit_rate)
 		if settings.non_resident_apit_rate is not None
@@ -589,3 +626,130 @@ def _upsert_deduction_row(doc, component_name: str, amount: float):
 			return
 
 	doc.append("deductions", {"salary_component": component_name, "amount": amount})
+
+
+def get_missing_statutory_id_message(records: list[dict], require_epf: bool = True) -> str | None:
+	"""Return a warning banner when statutory report rows have blank NIC or EPF Member No."""
+	missing = []
+	for row in records or []:
+		issues = []
+		if not (row.get("nic_number") or "").strip():
+			issues.append(_("NIC Number"))
+		if require_epf and not (row.get("epf_number") or "").strip():
+			issues.append(_("EPF Member No."))
+		if issues:
+			missing.append(f"{row.get('employee')} ({', '.join(issues)})")
+
+	if not missing:
+		return None
+	return _(
+		"Warning: The following employees are missing statutory identifiers required for filing: {0}"
+	).format(", ".join(missing))
+
+
+def append_employer_epf_etf_to_payroll_jv(doc, method=None):
+	"""Append Employer EPF (12%) & ETF (3%) accrual lines to HRMS Payroll Entry Journal Entries."""
+	if not getattr(doc, "company", None) or get_region(doc.company) != COUNTRY_NAME:
+		return
+	if not _has_hrms_salary_slip():
+		return
+
+	payroll_entries = {
+		row.get("reference_name")
+		for row in (doc.get("accounts") or [])
+		if row.get("reference_type") == "Payroll Entry" and row.get("reference_name")
+	}
+	if not payroll_entries:
+		return
+
+	settings = get_payroll_settings(doc.company)
+	if not settings:
+		return
+
+	epf_exp = settings.get("epf_employer_expense_account")
+	epf_pay = settings.get("epf_payable_account")
+	etf_exp = settings.get("etf_employer_expense_account")
+	etf_pay = settings.get("etf_payable_account")
+	if not ((epf_exp and epf_pay) or (etf_exp and etf_pay)):
+		return
+
+	existing_accounts = {row.get("account") for row in (doc.get("accounts") or [])}
+	for pe_name in sorted(payroll_entries):
+		slips = frappe.get_all(
+			"Salary Slip",
+			filters={"payroll_entry": pe_name, "docstatus": 1},
+			fields=["epf_employer_contribution", "etf_employer_contribution"],
+		)
+		if not slips:
+			slips = frappe.get_all(
+				"Salary Slip",
+				filters={"payroll_entry": pe_name, "docstatus": ["!=", 2]},
+				fields=["epf_employer_contribution", "etf_employer_contribution"],
+			)
+		total_epf_er = flt(sum(flt(s.get("epf_employer_contribution")) for s in slips), 2)
+		total_etf_er = flt(sum(flt(s.get("etf_employer_contribution")) for s in slips), 2)
+
+		if total_epf_er > 0 and epf_exp and epf_pay and epf_exp not in existing_accounts:
+			doc.append(
+				"accounts",
+				{
+					"account": epf_exp,
+					"debit_in_account_currency": total_epf_er,
+					"reference_type": "Payroll Entry",
+					"reference_name": pe_name,
+				},
+			)
+			doc.append(
+				"accounts",
+				{
+					"account": epf_pay,
+					"credit_in_account_currency": total_epf_er,
+					"reference_type": "Payroll Entry",
+					"reference_name": pe_name,
+				},
+			)
+			existing_accounts.update({epf_exp, epf_pay})
+
+		if total_etf_er > 0 and etf_exp and etf_pay and etf_exp not in existing_accounts:
+			doc.append(
+				"accounts",
+				{
+					"account": etf_exp,
+					"debit_in_account_currency": total_etf_er,
+					"reference_type": "Payroll Entry",
+					"reference_name": pe_name,
+				},
+			)
+			doc.append(
+				"accounts",
+				{
+					"account": etf_pay,
+					"credit_in_account_currency": total_etf_er,
+					"reference_type": "Payroll Entry",
+					"reference_name": pe_name,
+				},
+			)
+			existing_accounts.update({etf_exp, etf_pay})
+
+
+def warn_payroll_entry_jv_on_slip_cancel(doc, method=None):
+	"""Warn if a cancelled Salary Slip belongs to a Payroll Entry with a submitted Journal Entry."""
+	if not getattr(doc, "company", None) or get_region(doc.company) != COUNTRY_NAME:
+		return
+	pe_name = doc.get("payroll_entry")
+	if not pe_name:
+		return
+
+	linked_jvs = frappe.get_all(
+		"Journal Entry Account",
+		filters={"reference_type": "Payroll Entry", "reference_name": pe_name, "docstatus": 1},
+		pluck="parent",
+	)
+	if linked_jvs and hasattr(frappe, "msgprint"):
+		frappe.msgprint(
+			_(
+				"Payroll Entry {0} already has submitted Journal Entry {1}. "
+				"Please cancel and re-create the Journal Entry after amending Salary Slips so GL balances match."
+			).format(frappe.bold(pe_name), frappe.bold(", ".join(sorted(set(linked_jvs))))),
+			indicator="orange",
+		)

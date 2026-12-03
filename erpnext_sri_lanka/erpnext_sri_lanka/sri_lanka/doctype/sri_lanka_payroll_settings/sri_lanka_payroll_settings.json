@@ -18,6 +18,12 @@
   "column_break_components",
   "epf_employee_component",
   "apit_component",
+  "section_break_accounts",
+  "epf_employer_expense_account",
+  "epf_payable_account",
+  "column_break_accounts",
+  "etf_employer_expense_account",
+  "etf_payable_account",
   "section_break_apit",
   "non_resident_apit_rate",
   "apit_slabs"
@@ -89,6 +95,39 @@
    "fieldname": "apit_component",
    "fieldtype": "Data",
    "label": "APIT / PAYE Salary Component"
+  },
+  {
+   "fieldname": "section_break_accounts",
+   "fieldtype": "Section Break",
+   "label": "Employer EPF & ETF Accrual Accounts (HRMS Payroll)"
+  },
+  {
+   "fieldname": "epf_employer_expense_account",
+   "fieldtype": "Link",
+   "label": "EPF Employer Expense Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "epf_payable_account",
+   "fieldtype": "Link",
+   "label": "EPF Payable Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "column_break_accounts",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "etf_employer_expense_account",
+   "fieldtype": "Link",
+   "label": "ETF Employer Expense Account",
+   "options": "Account"
+  },
+  {
+   "fieldname": "etf_payable_account",
+   "fieldtype": "Link",
+   "label": "ETF Payable Account",
+   "options": "Account"
   },
   {
    "fieldname": "section_break_apit",

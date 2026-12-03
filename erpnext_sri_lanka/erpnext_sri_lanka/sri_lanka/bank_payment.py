@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -554,3 +555,21 @@ def generate_sri_lanka_payroll_bank_file(payroll_entry_name: str, bank_format: s
 		"record_count": result.record_count,
 		"total_amount": result.total_amount,
 	}
+
+
+_SWIFT_BIC_RE = re.compile(r"^[A-Za-z]{4}[A-Za-z]{2}[A-Za-z0-9]{2}([A-Za-z0-9]{3})?$")
+
+
+def validate_bank_swift_number(doc, method=None):
+	"""Validate ISO 9362 SWIFT/BIC format (8 or 11 alphanumeric characters) on Bank."""
+	swift = (doc.get("swift_number") or "").strip().upper()
+	if not swift:
+		return
+	doc.swift_number = swift
+	if not _SWIFT_BIC_RE.match(swift):
+		frappe.throw(
+			_(
+				"Invalid SWIFT Number '{0}'. Must be a valid 8 or 11 character ISO 9362 BIC code "
+				"(e.g. CCEYLKLX or CCEYLKLXXXX)."
+			).format(swift)
+		)

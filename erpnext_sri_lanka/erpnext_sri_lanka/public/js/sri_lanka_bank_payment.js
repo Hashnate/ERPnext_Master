@@ -66,5 +66,5 @@ register_sri_lanka_bank_button(
 	"Payroll Entry",
 	"erpnext_sri_lanka.sri_lanka.bank_payment.generate_payroll_bank_file",
 	"payroll_entry_name",
-	(frm) => frm.doc.docstatus === 1
+	(frm) => frm.doc.docstatus === 1 && Boolean(frm.doc.payment_account)
 );

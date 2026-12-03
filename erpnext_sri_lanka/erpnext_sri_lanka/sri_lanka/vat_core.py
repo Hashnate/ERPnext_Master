@@ -606,6 +606,17 @@ def after_migrate_vat():
 	ensure_vat_ui()
 
 
+def sanitize_return_payment_schedule(doc, method=None):
+	"""Ensure Credit/Debit Notes (is_return=1) do not fail on hidden Payment Schedule Due Date."""
+	if not doc.get("is_return") or not doc.get("payment_schedule"):
+		return
+
+	fallback_date = doc.get("due_date") or doc.get("posting_date") or doc.get("transaction_date")
+	for row in doc.get("payment_schedule") or []:
+		if not row.get("due_date") and fallback_date:
+			row.due_date = fallback_date
+
+
 def validate_platform_vat_on_invoice(doc, method=None):
 	"""Validate VAT item flags on invoices for companies with VAT Settings configured."""
 	if getattr(doc, "company", None) and frappe.db.exists("VAT Settings", doc.company):

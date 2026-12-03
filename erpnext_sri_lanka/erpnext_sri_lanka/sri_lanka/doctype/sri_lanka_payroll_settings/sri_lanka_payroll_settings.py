@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, getdate
 
 from erpnext import get_region
 from erpnext_sri_lanka.sri_lanka.constants import COUNTRY_NAME
@@ -40,19 +40,32 @@ class SriLankaPayrollSettings(Document):
 				frappe.throw(_("{0} cannot be negative.").format(_(label)))
 
 	def validate_apit_slabs(self):
-		slabs = sorted(self.get("apit_slabs") or [], key=lambda s: flt(s.from_amount))
-		for idx, slab in enumerate(slabs):
-			if flt(slab.from_amount) < 0:
-				frappe.throw(_("Row #{0}: From Amount cannot be negative.").format(slab.idx))
-			if flt(slab.to_amount) > 0 and flt(slab.to_amount) <= flt(slab.from_amount):
-				frappe.throw(_("Row #{0}: To Amount must be greater than From Amount.").format(slab.idx))
-			if flt(slab.tax_rate) < 0:
-				frappe.throw(_("Row #{0}: Tax Rate cannot be negative.").format(slab.idx))
-			if idx > 0 and flt(slabs[idx - 1].to_amount) == 0:
-				frappe.throw(_("Only the highest APIT slab can have To Amount set to 0 (open-ended)."))
-			if idx > 0 and flt(slabs[idx - 1].to_amount) > flt(slab.from_amount):
+		grouped: dict[tuple[str, str], list] = {}
+		for slab in self.get("apit_slabs") or []:
+			eff_from = str(slab.get("effective_from") or "")
+			eff_to = str(slab.get("effective_to") or "")
+			if eff_from and eff_to and getdate(eff_to) < getdate(eff_from):
 				frappe.throw(
-					_("Row #{0}: From Amount ({1}) overlaps with the previous slab's To Amount ({2}).").format(
-						slab.idx, flt(slab.from_amount), flt(slabs[idx - 1].to_amount)
+					_("Row #{0}: Effective To ({1}) cannot be before Effective From ({2}).").format(
+						slab.idx, eff_to, eff_from
 					)
 				)
+			grouped.setdefault((eff_from, eff_to), []).append(slab)
+
+		for _period, group_slabs in grouped.items():
+			slabs = sorted(group_slabs, key=lambda s: flt(s.from_amount))
+			for idx, slab in enumerate(slabs):
+				if flt(slab.from_amount) < 0:
+					frappe.throw(_("Row #{0}: From Amount cannot be negative.").format(slab.idx))
+				if flt(slab.to_amount) > 0 and flt(slab.to_amount) <= flt(slab.from_amount):
+					frappe.throw(_("Row #{0}: To Amount must be greater than From Amount.").format(slab.idx))
+				if flt(slab.tax_rate) < 0:
+					frappe.throw(_("Row #{0}: Tax Rate cannot be negative.").format(slab.idx))
+				if idx > 0 and flt(slabs[idx - 1].to_amount) == 0:
+					frappe.throw(_("Only the highest APIT slab can have To Amount set to 0 (open-ended)."))
+				if idx > 0 and flt(slabs[idx - 1].to_amount) > flt(slab.from_amount):
+					frappe.throw(
+						_("Row #{0}: From Amount ({1}) overlaps with the previous slab's To Amount ({2}).").format(
+							slab.idx, flt(slab.from_amount), flt(slabs[idx - 1].to_amount)
+						)
+					)

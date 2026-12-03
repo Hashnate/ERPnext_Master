@@ -3,13 +3,18 @@
 
 from frappe import _
 
-from erpnext_sri_lanka.sri_lanka.payroll import get_sri_lanka_payroll_records
+from erpnext_sri_lanka.sri_lanka.payroll import (
+	get_missing_statutory_id_message,
+	get_sri_lanka_payroll_records,
+)
 from erpnext_sri_lanka.sri_lanka.utils import validate_sri_lanka_report_filters
 
 
 def execute(filters=None):
 	filters = validate_sri_lanka_report_filters(filters, _("Sri Lanka APIT Schedule"))
-	return get_columns(), get_data(filters)
+	data = get_data(filters)
+	message = get_missing_statutory_id_message(data, require_epf=False)
+	return get_columns(), data, message
 
 
 def get_columns():
