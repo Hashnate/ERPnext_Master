@@ -18,7 +18,7 @@ from telegram_approvals_alerts.api.webhook import (
     handle_text_message,
     telegram_webhook,
 )
-from telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
+from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
     TelegramUserMapping,
 )
 from telegram_approvals_alerts.services.approval_service import (

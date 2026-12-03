@@ -24,8 +24,8 @@ from telegram_approvals_alerts.api.webhook import (
     handle_text_message,
     telegram_webhook,
 )
-from telegram_approvals_alerts.doctype.telegram_settings.telegram_settings import TelegramSettings
-from telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
+from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_settings.telegram_settings import TelegramSettings
+from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
     TelegramUserMapping,
 )
 from telegram_approvals_alerts.handlers.purchase_order import on_purchase_order_update
@@ -439,3 +439,28 @@ def test_daily_metrics_handles_erpnext_without_hrms(mock_frappe_env):
     assert metrics["pending_leaves"] == 0
     assert metrics["pending_expenses"] == 0
     assert metrics["currency"] == "LKR"
+
+
+def test_modules_txt_maps_to_importable_frappe_module_with_doctypes():
+    """Every module in modules.txt must map to an importable Python package containing DocTypes."""
+    import importlib
+    import json
+    from pathlib import Path
+
+    pkg_root = Path(__file__).resolve().parent.parent
+    modules_txt = (pkg_root / "modules.txt").read_text(encoding="utf-8").splitlines()
+    modules = [m.strip() for m in modules_txt if m.strip()]
+    assert modules == ["Telegram Approvals Alerts"]
+
+    for mod_name in modules:
+        scrubbed = mod_name.lower().replace(" ", "_").replace("-", "_")
+        mod = importlib.import_module(f"telegram_approvals_alerts.{scrubbed}")
+        mod_dir = Path(mod.__file__).resolve().parent
+        assert (mod_dir / "doctype").is_dir()
+
+        for dt_dir in ("telegram_settings", "telegram_user_mapping", "telegram_log"):
+            dt_json = mod_dir / "doctype" / dt_dir / f"{dt_dir}.json"
+            assert dt_json.is_file()
+            dt_meta = json.loads(dt_json.read_text(encoding="utf-8"))
+            assert dt_meta["module"] == mod_name
+            importlib.import_module(f"telegram_approvals_alerts.{scrubbed}.doctype.{dt_dir}.{dt_dir}")

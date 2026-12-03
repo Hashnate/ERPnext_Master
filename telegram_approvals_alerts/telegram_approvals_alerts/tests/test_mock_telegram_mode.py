@@ -22,7 +22,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
+from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import (
     TelegramUserMapping,
 )
 from telegram_approvals_alerts.handlers.expense_claim import on_expense_claim_insert

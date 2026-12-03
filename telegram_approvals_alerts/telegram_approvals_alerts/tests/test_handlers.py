@@ -223,7 +223,7 @@ def test_send_expense_approval_notification_skips_if_not_draft(mock_frappe_env):
 
 def test_doctype_settings_validation(mock_frappe_env):
     """TelegramSettings.validate automatically populates the webhook_url."""
-    from telegram_approvals_alerts.doctype.telegram_settings.telegram_settings import TelegramSettings
+    from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_settings.telegram_settings import TelegramSettings
 
     settings = TelegramSettings("Telegram Settings")
     settings.enabled = 1
@@ -233,7 +233,7 @@ def test_doctype_settings_validation(mock_frappe_env):
 
 def test_doctype_user_mapping_validation():
     """TelegramUserMapping.validate strips whitespace from telegram_chat_id."""
-    from telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import TelegramUserMapping
+    from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_user_mapping.telegram_user_mapping import TelegramUserMapping
 
     mapping = TelegramUserMapping("Telegram User Mapping")
     mapping.telegram_chat_id = "   987654321   "
