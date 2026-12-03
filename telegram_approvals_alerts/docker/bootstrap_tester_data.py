@@ -300,6 +300,13 @@ def main() -> None:
                         }
                     ).insert(ignore_permissions=True)
 
+                # Ensure Gender records exist (normally created by Frappe setup wizard)
+                for gender_name in ("Male", "Female", "Other"):
+                    if not frappe.db.exists("Gender", gender_name):
+                        frappe.get_doc({"doctype": "Gender", "gender": gender_name}).insert(
+                            ignore_permissions=True
+                        )
+
                 # Employee + Leave Type + Leave Allocation + Expense Claim Type for HRMS testing
                 emp_list = frappe.get_all("Employee", limit=1, pluck="name")
                 if not emp_list:
@@ -403,8 +410,11 @@ def main() -> None:
 
                 frappe.db.commit()
             except Exception as seed_err:
+                import traceback
+
                 frappe.db.rollback()
                 print(f"[bootstrap] Non-fatal demo seed note: {seed_err}", file=sys.stderr)
+                traceback.print_exc(file=sys.stderr)
 
         print("[bootstrap] Telegram Settings, User Mapping, and tester environment ready.")
     finally:
