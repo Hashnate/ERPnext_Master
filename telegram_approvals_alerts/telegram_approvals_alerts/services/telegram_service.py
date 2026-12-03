@@ -24,14 +24,16 @@ _BOT_URL_TOKEN_RE = re.compile(r"(/bot)([^/\s]+)")
 def is_mock_mode_enabled(settings=None) -> bool:
     """
     Determine whether Mock Telegram API Mode is active.
-    Checks TELEGRAM_MOCK_MODE env var first, then Telegram Settings.mock_mode.
+    Checks TELEGRAM_MOCK_MODE or MOCK_TELEGRAM_MODE env vars first,
+    then Telegram Settings.mock_mode.
     Uses exact value checks so unconfigured MagicMock objects do not trigger mock mode.
     """
-    env_val = os.environ.get("TELEGRAM_MOCK_MODE", "").strip().lower()
-    if env_val in ("1", "true", "yes", "on"):
-        return True
-    if env_val in ("0", "false", "no", "off"):
-        return False
+    for env_name in ("TELEGRAM_MOCK_MODE", "MOCK_TELEGRAM_MODE"):
+        env_val = os.environ.get(env_name, "").strip().lower()
+        if env_val in ("1", "true", "yes", "on"):
+            return True
+        if env_val in ("0", "false", "no", "off"):
+            return False
 
     if settings is None:
         settings = get_telegram_settings()

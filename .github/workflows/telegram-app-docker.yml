@@ -1,4 +1,4 @@
-name: Build Telegram Approvals Docker Image & Run 84 Tests
+name: Build & Publish ERPNext Telegram Approvals Docker Image
 
 on:
   push:
@@ -9,11 +9,19 @@ on:
       - '.github/workflows/telegram-app-docker.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE_NAME: telegram-approvals-erpnext
+  IMAGE_TAG: v15
+
 jobs:
-  build-and-test:
-    name: Build Docker Test Image & Verify 84 Tests
+  unit-and-mock-tests:
+    name: Run Automated Unit & Mock Telegram Tests (117 Cases)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
 
     steps:
       - name: Checkout Repository
@@ -22,42 +30,144 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Docker Test Image
+      - name: Build Lightweight Test Runner Image
         run: |
-          echo "Building telegram_approvals_alerts Docker test-runner image..."
           docker build \
             -f telegram_approvals_alerts/Dockerfile.test \
             -t telegram_approvals_alerts:test \
             telegram_approvals_alerts
 
-      - name: Create Test Results Directory
-        run: mkdir -p test-results
-
-      - name: Run All 84 Tests inside Container
+      - name: Run 117 Pytest Tests & Mock Simulator Inside Container
         run: |
-          echo "Executing test suite inside Docker container..."
+          mkdir -p test-results
           docker run --rm \
             -v ${{ github.workspace }}/test-results:/app/test-results \
             telegram_approvals_alerts:test \
-            pytest -v --tb=short --junitxml=/app/test-results/junit_docker_report.xml
+            sh -c "pytest -v --tb=short --junitxml=/app/test-results/junit_docker_report.xml && python run_mock_simulation.py"
 
-      - name: Export Docker Image to Compressed Tarball
-        run: |
-          echo "Exporting Docker image to tarball for supervisor distribution..."
-          docker save telegram_approvals_alerts:test | gzip > telegram_approvals_alerts_image.tar.gz
-          ls -lh telegram_approvals_alerts_image.tar.gz
-
-      - name: Upload Docker Image Artifact (For Supervisor)
-        uses: actions/upload-artifact@v4
-        with:
-          name: telegram-approvals-docker-image
-          path: telegram_approvals_alerts_image.tar.gz
-          retention-days: 30
-
-      - name: Upload Test Report Artifact
+      - name: Upload Unit Test Report Artifact
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: docker-test-reports
+          name: unit-test-reports
           path: test-results/
+          retention-days: 30
+
+  build-verify-publish-erpnext:
+    name: Build Full ERPNext + HRMS + Custom App Docker Image
+    needs: unit-and-mock-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Free Runner Disk Space for Full ERPNext Build & TAR Export
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute Lowercase Registry Image Name
+        id: meta
+        run: |
+          OWNER_LOWER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "ghcr_image=ghcr.io/${OWNER_LOWER}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" >> "$GITHUB_OUTPUT"
+          echo "local_image=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Full ERPNext + HRMS + telegram_approvals_alerts Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./telegram_approvals_alerts
+          file: ./telegram_approvals_alerts/Dockerfile
+          load: true
+          tags: |
+            ${{ steps.meta.outputs.local_image }}
+            ${{ steps.meta.outputs.ghcr_image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start Full Docker Compose Stack & Verify Live ERPNext + Mock Mode
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          cat << 'EOF' > .env
+          ERPNEXT_TELEGRAM_IMAGE=${{ steps.meta.outputs.local_image }}
+          SITE_NAME=frontend
+          ERPNEXT_PORT=8080
+          MAILPIT_UI_PORT=8025
+          ADMIN_PASSWORD=ci_test_admin_password
+          MYSQL_ROOT_PASSWORD=ci_test_db_password
+          SEED_DEMO_DATA=1
+          MOCK_TELEGRAM_MODE=1
+          TELEGRAM_MOCK_MODE=1
+          TELEGRAM_MOCK_LOG_DIR=/home/frappe/frappe-bench/sites/mock_telegram_logs
+          ENABLE_PO_APPROVAL=1
+          ENABLE_LEAVE_APPROVAL=1
+          ENABLE_EXPENSE_APPROVAL=1
+          ENABLE_DAILY_SUMMARY=1
+          ENABLE_OVERDUE_REMINDERS=1
+          ENABLE_CUSTOMER_EMAIL_REMINDERS=0
+          EOF
+
+          docker compose up -d
+          echo "Waiting for create-site to finish provisioning..."
+          for i in $(seq 1 60); do
+            STATUS=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "pending")
+            echo "[$i/60] create-site status: $STATUS"
+            if [ "$STATUS" = "exited:0" ]; then
+              break
+            elif echo "$STATUS" | grep -q "^exited:"; then
+              docker compose logs create-site
+              exit 1
+            fi
+            sleep 5
+          done
+
+          echo "Waiting for ERPNext frontend health..."
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/api/method/ping; then
+              echo ""
+              echo "ERPNext ping succeeded!"
+              break
+            fi
+            sleep 5
+          done
+
+          docker compose ps
+          curl -sf http://127.0.0.1:8080/api/method/ping
+          docker compose exec -T backend bench --site frontend list-apps
+          docker compose exec -T backend /home/frappe/frappe-bench/env/bin/pytest -v --tb=short /home/frappe/frappe-bench/apps/telegram_approvals_alerts
+
+          curl -sf -c /tmp/ci_cookies.txt -X POST http://127.0.0.1:8080/api/method/login \
+            -H "Content-Type: application/json" \
+            -d '{"usr":"Administrator","pwd":"ci_test_admin_password"}'
+          curl -sf -b /tmp/ci_cookies.txt http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_status
+          curl -sf -b /tmp/ci_cookies.txt -X POST http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.trigger_daily_summary
+          curl -sf -b /tmp/ci_cookies.txt "http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_telegram_logs?limit=5"
+          rm -f /tmp/ci_cookies.txt
+
+      - name: Tear Down Verification Stack
+        if: always()
+        working-directory: ./telegram_approvals_alerts
+        run: docker compose down -v
+
+      - name: Log in & Push Image to GitHub Container Registry (ghcr.io)
+        if: github.event_name != 'pull_request'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "${{ steps.meta.outputs.ghcr_image }}"
+
+      - name: Export Compressed Docker Image TAR for Tester Download
+        run: |
+          docker save "${{ steps.meta.outputs.local_image }}" | gzip > telegram-approvals-erpnext-v15.tar.gz
+          ls -lh telegram-approvals-erpnext-v15.tar.gz
+
+      - name: Upload Docker Image TAR Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-approvals-erpnext-v15-tar
+          path: telegram-approvals-erpnext-v15.tar.gz
           retention-days: 30

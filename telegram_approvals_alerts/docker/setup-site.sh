@@ -1,38 +1,66 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Bench Integration Script for telegram_approvals_alerts
-# Installs and validates the app inside a live Frappe Bench instance
+# Idempotent ERPNext Site Provisioning & App Installation Script
+# Runs inside the create-site container on stack startup.
 # ==============================================================================
+set -euo pipefail
 
-set -e
-
-SITE_NAME="${SITE_NAME:-test.localhost}"
-APP_NAME="telegram_approvals_alerts"
 BENCH_DIR="/home/frappe/frappe-bench"
-
-echo "=========================================================="
-echo " Starting telegram_approvals_alerts Bench Integration"
-echo " Target Site: ${SITE_NAME}"
-echo "=========================================================="
+SITE_NAME="${SITE_NAME:-frontend}"
+MYSQL_ROOT_PASSWORD="${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD must be set}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:?ADMIN_PASSWORD must be set}"
 
 cd "${BENCH_DIR}"
 
-# 1. Install Python dependencies
-echo "[1/4] Installing application in development mode..."
-bench pip install -e "apps/${APP_NAME}"
+echo "=========================================================="
+echo " Provisioning ERPNext Site: ${SITE_NAME}"
+echo " Mock Telegram Mode: ${MOCK_TELEGRAM_MODE:-${TELEGRAM_MOCK_MODE:-1}}"
+echo "=========================================================="
 
-# 2. Install app into site
-echo "[2/4] Installing ${APP_NAME} into site ${SITE_NAME}..."
-bench --site "${SITE_NAME}" install-app "${APP_NAME}"
+# Wait for MariaDB and Redis endpoints
+wait-for-it -t 120 mariadb:3306
+wait-for-it -t 120 redis-cache:6379
+wait-for-it -t 120 redis-queue:6379
 
-# 3. Migrate DocTypes and schema
-echo "[3/4] Running database migrations..."
+# Ensure mock log directory exists in persistent sites volume
+mkdir -p "${BENCH_DIR}/sites/mock_telegram_logs"
+
+# Ensure apps.txt includes all installed bench apps
+for app in frappe erpnext hrms telegram_approvals_alerts; do
+    if [ -d "${BENCH_DIR}/apps/${app}" ] && ! grep -qxF "${app}" "${BENCH_DIR}/sites/apps.txt"; then
+        echo "${app}" >> "${BENCH_DIR}/sites/apps.txt"
+    fi
+done
+
+if [ ! -f "${BENCH_DIR}/sites/${SITE_NAME}/site_config.json" ]; then
+    echo "[1/4] Creating new ERPNext site '${SITE_NAME}' with erpnext, hrms, telegram_approvals_alerts..."
+    bench new-site "${SITE_NAME}" \
+        --no-mariadb-socket \
+        --mariadb-user-host-login-scope='%' \
+        --mariadb-root-password="${MYSQL_ROOT_PASSWORD}" \
+        --admin-password="${ADMIN_PASSWORD}" \
+        --install-app erpnext \
+        --install-app hrms \
+        --install-app telegram_approvals_alerts
+else
+    echo "[1/4] Existing site '${SITE_NAME}' detected; verifying app installation..."
+    if ! bench --site "${SITE_NAME}" list-apps | grep -qx "hrms"; then
+        bench --site "${SITE_NAME}" install-app hrms
+    fi
+    if ! bench --site "${SITE_NAME}" list-apps | grep -qx "telegram_approvals_alerts"; then
+        bench --site "${SITE_NAME}" install-app telegram_approvals_alerts
+    fi
+fi
+
+echo "[2/4] Running database migrations..."
 bench --site "${SITE_NAME}" migrate
 
-# 4. Run automated test suite
-echo "[4/4] Running automated test suite inside Frappe Bench..."
-bench --site "${SITE_NAME}" run-tests --app "${APP_NAME}"
+echo "[3/4] Enabling Frappe scheduler..."
+bench --site "${SITE_NAME}" enable-scheduler
+
+echo "[4/4] Configuring Telegram Settings & seeding tester environment..."
+SITE_NAME="${SITE_NAME}" /home/frappe/frappe-bench/env/bin/python /usr/local/bin/bootstrap_tester_data.py
 
 echo "=========================================================="
-echo " Integration & Verification Completed Successfully!"
+echo " Site '${SITE_NAME}' is ready!"
 echo "=========================================================="

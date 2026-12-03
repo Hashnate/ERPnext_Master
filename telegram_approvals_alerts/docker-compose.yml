@@ -1,14 +1,46 @@
-version: '3.8'
+# ==============================================================================
+# Docker Compose: Full ERPNext v15 + HRMS v15 + telegram_approvals_alerts Stack
+#
+# Services:
+#   - mariadb       : MariaDB 10.6 database with persistent volume & healthcheck
+#   - redis-cache   : Redis cache + Socket.IO broker
+#   - redis-queue   : Redis background job queue with persistent volume
+#   - mailpit       : Local SMTP capture + browser UI (http://localhost:8025)
+#   - configurator  : Writes sites/common_site_config.json
+#   - create-site   : Provisions ERPNext site, installs apps, seeds demo data
+#   - backend       : Frappe/ERPNext Gunicorn web server
+#   - frontend      : Nginx reverse proxy (http://localhost:8080)
+#   - websocket     : Frappe Node.js Socket.IO server
+#   - queue-short   : Frappe RQ worker (short/default queues)
+#   - queue-long    : Frappe RQ worker (long/default/short queues)
+#   - scheduler     : Frappe cron/scheduled task runner
+# ==============================================================================
 
-# ==============================================================================
-# Docker Compose: ERPNext Testing & Staging Environment
-# Supporting Services: MariaDB (10.6), Redis (Cache & Queue), App Container
-# ==============================================================================
+x-customizable-image: &custom_image
+  image: ${ERPNEXT_TELEGRAM_IMAGE:-telegram-approvals-erpnext:v15}
+  build:
+    context: .
+    dockerfile: Dockerfile
+
+x-telegram-env: &telegram_env
+  MOCK_TELEGRAM_MODE: ${MOCK_TELEGRAM_MODE:-1}
+  TELEGRAM_MOCK_MODE: ${TELEGRAM_MOCK_MODE:-1}
+  TELEGRAM_MOCK_LOG_DIR: ${TELEGRAM_MOCK_LOG_DIR:-/home/frappe/frappe-bench/sites/mock_telegram_logs}
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+  TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+  TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+  TELEGRAM_OWNER_CHAT_ID: ${TELEGRAM_OWNER_CHAT_ID:-}
+  TELEGRAM_ACCOUNTS_CHAT_ID: ${TELEGRAM_ACCOUNTS_CHAT_ID:-}
+  ENABLE_PO_APPROVAL: ${ENABLE_PO_APPROVAL:-1}
+  ENABLE_LEAVE_APPROVAL: ${ENABLE_LEAVE_APPROVAL:-1}
+  ENABLE_EXPENSE_APPROVAL: ${ENABLE_EXPENSE_APPROVAL:-1}
+  ENABLE_DAILY_SUMMARY: ${ENABLE_DAILY_SUMMARY:-1}
+  ENABLE_OVERDUE_REMINDERS: ${ENABLE_OVERDUE_REMINDERS:-1}
+  ENABLE_CUSTOMER_EMAIL_REMINDERS: ${ENABLE_CUSTOMER_EMAIL_REMINDERS:-0}
 
 services:
   mariadb:
     image: mariadb:10.6
-    container_name: erpnext_mariadb
     restart: unless-stopped
     command:
       - --character-set-server=utf8mb4
@@ -16,53 +48,199 @@ services:
       - --skip-character-set-client-handshake
       - --skip-innodb-read-only-compressed
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-frappe}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
     volumes:
-      - mariadb_data:/var/lib/mysql
-    ports:
-      - "3306:3306"
+      - db-data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-frappe}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p\"$${MYSQL_ROOT_PASSWORD}\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis-cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  redis-cache:
-    image: redis:7-alpine
-    container_name: erpnext_redis_cache
-    restart: unless-stopped
-    ports:
-      - "13000:6379"
-
   redis-queue:
     image: redis:7-alpine
-    container_name: erpnext_redis_queue
+    restart: unless-stopped
+    volumes:
+      - redis-queue-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mailpit:
+    image: axllent/mailpit:latest
     restart: unless-stopped
     ports:
-      - "11000:6379"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
-  telegram-app-runner:
-    build:
-      context: .
-      dockerfile: Dockerfile.test
-    container_name: telegram_approvals_app
+  configurator:
+    <<: *custom_image
+    restart: "no"
+    entrypoint: ["bash", "-c"]
+    command:
+      - >
+        ls -1 apps > sites/apps.txt;
+        bench set-config -g db_host mariadb;
+        bench set-config -gp db_port 3306;
+        bench set-config -g redis_cache "redis://redis-cache:6379";
+        bench set-config -g redis_queue "redis://redis-queue:6379";
+        bench set-config -g redis_socketio "redis://redis-cache:6379";
+        bench set-config -gp socketio_port 9000;
+        bench set-config -g mail_server mailpit;
+        bench set-config -gp mail_port 1025;
+    environment:
+      <<: *telegram_env
     depends_on:
       mariadb:
         condition: service_healthy
       redis-cache:
-        condition: service_started
+        condition: service_healthy
       redis-queue:
-        condition: service_started
-    environment:
-      - CI=true
-      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
-      - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET:-}
-      - TELEGRAM_OWNER_CHAT_ID=${TELEGRAM_OWNER_CHAT_ID:-}
-      - TELEGRAM_ACCOUNTS_CHAT_ID=${TELEGRAM_ACCOUNTS_CHAT_ID:-}
-      - MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-frappe}
+        condition: service_healthy
     volumes:
-      - .:/app
-    command: pytest -v --tb=short
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+
+  create-site:
+    <<: *custom_image
+    restart: "no"
+    entrypoint: ["/usr/local/bin/setup-telegram-site.sh"]
+    environment:
+      <<: *telegram_env
+      SITE_NAME: ${SITE_NAME:-frontend}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-1}
+    depends_on:
+      configurator:
+        condition: service_completed_successfully
+      mariadb:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      redis-queue:
+        condition: service_healthy
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+
+  backend:
+    <<: *custom_image
+    restart: unless-stopped
+    environment:
+      <<: *telegram_env
+    depends_on:
+      create-site:
+        condition: service_completed_successfully
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/api/method/ping || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  frontend:
+    <<: *custom_image
+    restart: unless-stopped
+    command: ["nginx-entrypoint.sh"]
+    environment:
+      BACKEND: backend:8000
+      SOCKETIO: websocket:9000
+      FRAPPE_SITE_NAME_HEADER: ${SITE_NAME:-frontend}
+      UPSTREAM_REAL_IP_ADDRESS: 127.0.0.1
+      UPSTREAM_REAL_IP_HEADER: X-Forwarded-For
+      UPSTREAM_REAL_IP_RECURSIVE: "off"
+      PROXY_READ_TIMEOUT: 120
+      CLIENT_MAX_BODY_SIZE: 50m
+    depends_on:
+      backend:
+        condition: service_healthy
+      websocket:
+        condition: service_started
+    ports:
+      - "${ERPNEXT_PORT:-8080}:8080"
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/api/method/ping || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  websocket:
+    <<: *custom_image
+    restart: unless-stopped
+    command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
+    depends_on:
+      create-site:
+        condition: service_completed_successfully
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+
+  queue-short:
+    <<: *custom_image
+    restart: unless-stopped
+    command: ["bench", "worker", "--queue", "short,default"]
+    environment:
+      <<: *telegram_env
+    depends_on:
+      create-site:
+        condition: service_completed_successfully
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+
+  queue-long:
+    <<: *custom_image
+    restart: unless-stopped
+    command: ["bench", "worker", "--queue", "long,default,short"]
+    environment:
+      <<: *telegram_env
+    depends_on:
+      create-site:
+        condition: service_completed_successfully
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+
+  scheduler:
+    <<: *custom_image
+    restart: unless-stopped
+    command: ["bench", "schedule"]
+    environment:
+      <<: *telegram_env
+    depends_on:
+      create-site:
+        condition: service_completed_successfully
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
 
 volumes:
-  mariadb_data:
+  db-data:
+  redis-queue-data:
+  sites:
+  logs:

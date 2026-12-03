@@ -1,191 +1,153 @@
 # Telegram Approvals and Alerts for ERPNext
 
-A production-grade custom Frappe application designed to seamlessly bridge **ERPNext** with **Telegram Bot API** and **native SMTP email services**.
+A custom Frappe / ERPNext application bridging **ERPNext** (Purchase Orders, Sales Invoices, Payment Entries) and **Frappe HRMS** (Leave Applications, Expense Claims) with **Telegram Bot API** (including an offline-safe **Mock Telegram API Mode**) and **native Frappe SMTP email notifications**.
+
+> **Core Integrity Guarantee:** Zero ERPNext or Frappe core files are modified. Everything runs as an independent custom Frappe app (`telegram_approvals_alerts`).
 
 ---
 
-## 📌 Executive Overview
+## Key Features
 
-This application provides an automated, secure, and bidirectional communication bridge for ERPNext:
-- **Interactive Telegram Approvals & Rejections:** Real-time inline keyboard buttons for **Purchase Orders**, **Leave Applications**, and **Expense Claims**.
-- **Role-Based Authorization & Permission Checks:** Strictly enforces ERPNext user permissions, assigned approver hierarchies, and active ERPNext Workflows.
-- **Duplicate Action Prevention:** Prevents double approvals or concurrent conflicting decisions on documents.
-- **Automated Daily Business Summary:** Scheduled financial and operational digest (Sales, Payments Collected, POs, Pending Approvals) delivered to the business owner and leadership.
-- **Overdue Invoice Reminders:** Proactive alerts for overdue customer invoices delivered to internal management and accounts teams.
-- **Safe Customer Reminder Guard:** Customer email reminders remain strictly disabled by default; only sent when explicitly enabled and configured.
-- **Native SMTP Email Notifications:** Fully integrated with Frappe's native `frappe.sendmail()` and standard ERPNext `Email Account` without hardcoding SMTP credentials.
-- **Full Audit Logging:** Detailed outbound and inbound tracking in the custom `Telegram Log` DocType with automatic credential masking.
-
----
-
-## 🏗️ Architecture & Layout
-
-Built strictly as an independent Frappe app conforming to standard Frappe framework architecture. **Core ERPNext and Frappe files remain 100% untouched.**
-
-```
-telegram_approvals_alerts/
-├── pyproject.toml                         # App metadata & dependencies
-├── README.md                              # Main documentation
-├── DEPLOYMENT_AND_TESTING_GUIDE.md        # Comprehensive deployment & staging guide
-├── telegram_approvals_alerts/
-│   ├── __init__.py                        # Package init
-│   ├── hooks.py                           # Event hooks and scheduled task crons
-│   ├── modules.txt                        # Frappe module declaration
-│   ├── patches.txt                        # Migration patches
-│   ├── api/
-│   │   ├── __init__.py
-│   │   └── webhook.py                     # Public secure Telegram webhook endpoint
-│   ├── doctype/
-│   │   ├── telegram_settings/             # Singleton config DocType
-│   │   ├── telegram_user_mapping/         # ERPNext user <-> Telegram chat ID mapping
-│   │   └── telegram_log/                  # Inbound/outbound audit log
-│   ├── services/
-│   │   ├── __init__.py
-│   │   ├── telegram_service.py            # Telegram Bot API client & logger
-│   │   ├── approval_service.py            # Approvals, permissions & workflow logic
-│   │   └── email_service.py               # Native frappe.sendmail wrapper
-│   ├── handlers/
-│   │   ├── __init__.py
-│   │   ├── purchase_order.py              # Purchase Order event hooks
-│   │   ├── leave_application.py           # Leave Application event hooks
-│   │   └── expense_claim.py               # Expense Claim event hooks
-│   ├── tasks/
-│   │   ├── __init__.py
-│   │   ├── daily_summary.py               # Daily business digest scheduled job
-│   │   └── overdue_reminders.py           # Overdue invoices alert scheduled job
-│   └── tests/
-│       ├── __init__.py
-│       ├── conftest.py                    # Mock Frappe test harness
-│       ├── test_approvals.py              # Approval & rejection test suite
-│       ├── test_daily_summary.py          # Daily summary test suite
-│       ├── test_email_notifications.py    # Native email notification test suite
-│       ├── test_handlers.py               # Document event handler test suite
-│       ├── test_overdue_reminders.py      # Overdue reminder test suite
-│       ├── test_telegram_service.py       # Telegram client & security test suite
-│       └── test_webhook.py                # Webhook & secret token test suite
-```
+- **Interactive Telegram Approvals & Rejections:** Inline `Approve` / `Reject` buttons for **Purchase Orders**, **Leave Applications**, and **Expense Claims**.
+- **Mock Telegram API Mode (`MOCK_TELEGRAM_MODE=1`):** Safe testing out of the box without any real `@BotFather` token or Telegram Chat ID. Clearly tags simulated messages in `Telegram Log` (`mock_mode: true`) and persistent JSONL/text logs (`mock_telegram_messages.jsonl`, `mock_telegram_session.log`).
+- **Role & Permission Enforcement:** Checks active `Telegram User Mapping`, `tabUser.enabled`, assigned approver fields (`leave_approver`, `expense_approver`), ERPNext permissions, and active ERPNext Workflows (with fail-closed error handling and session user restoration).
+- **Duplicate Click & Replay Protection:** Blocks repeat clicks (`ALREADY_PROCESSED`), clears inline buttons on decision, and deduplicates `callback_query.id` via Frappe Redis cache.
+- **Automated Daily Business Summary:** Scheduled daily (`0 20 * * *`) financial & pending approvals digest sent to the owner/managers via Telegram and email.
+- **Overdue Invoice Reminders:** Scheduled daily (`0 9 * * *`) Accounts Receivable alert for overdue Sales Invoices. Customer email reminders remain **disabled (`0`) by default** for safety.
+- **Native Email Notifications + Local Mailpit UI:** Uses `frappe.sendmail()` without hardcoded SMTP passwords. In Docker test mode, **Mailpit** captures all outgoing emails so testers can inspect them in a browser.
+- **Full Audit Trail:** Records outbound/inbound events in `Telegram Log` (with token/secret masking `******`) and adds decision comments to approved/rejected documents.
 
 ---
 
-## 🤖 1. Telegram Bot Setup (via @BotFather)
+## Docker Image Details
 
-1. Open Telegram and search for the official **[@BotFather](https://t.me/BotFather)** bot.
-2. Send `/newbot` to start the bot creation process.
-3. Choose a friendly display name (e.g. `Acme ERP Approvals`).
-4. Choose a unique username ending in `bot` (e.g. `acme_erp_approvals_bot`).
-5. **Save the Bot Token:** @BotFather will reply with an API token (e.g., `7123456789:AAFlkjw-xyz...`). Keep this confidential.
-6. **Configure Bot Commands:**
-   Send `/setcommands` to @BotFather, select your bot, and paste:
-   ```text
-   start - Get your Telegram Chat ID
-   status - Check linked ERPNext account and permissions
-   help - Show help and instructions
-   ```
-7. **Configure Group Privacy (Optional):**
-   If the bot is to be used in accounts group chats, send `/setprivacy` to @BotFather and select `Disable` (or leave `Enable` for direct private messages only).
+- **Default Local Image Name & Tag:** `telegram-approvals-erpnext:v15`
+- **Base Stack:** `frappe/erpnext:v15` + `frappe/hrms` (`version-15`) + `telegram_approvals_alerts`
+- **Compose Services:** `mariadb` (10.6), `redis-cache`, `redis-queue`, `mailpit`, `configurator`, `create-site`, `backend`, `frontend` (Nginx on `:8080`), `websocket`, `queue-short`, `queue-long`, `scheduler`
 
 ---
 
-## ⚙️ 2. Configuration in ERPNext
+## Quick Start for Tester (Docker Desktop)
 
-### A. Telegram Settings (`Telegram Settings` DocType)
-Log into ERPNext as **System Manager** and open **Telegram Settings**:
+### 1. Prerequisites
+- Install **[Docker Desktop](https://www.docker.com/products/docker-desktop/)** (Windows / macOS) or Docker Engine + Compose v2 (Linux).
+- Ensure at least **8 GB RAM** and **15 GB free disk space** are allocated to Docker.
 
-| Setting | Recommended Value / Description |
-| :--- | :--- |
-| **Enable Telegram Integration** | Checked (`1`) |
-| **Telegram Bot Token** | Paste the token obtained from @BotFather (stored securely in password field) |
-| **Bot Username** | E.g. `@acme_erp_approvals_bot` |
-| **Webhook Secret Token** | Enter a strong random secret token (e.g., generated with `openssl rand -hex 24`) |
-| **Owner Telegram Chat ID** | Private Chat ID of the company owner |
-| **Accounts Team Chat ID** | Private Chat ID or Group ID for overdue alerts |
-| **Daily Summary Time** | `20:00:00` (8:00 PM) |
-| **Enable Customer Overdue Email Reminders** | **Unchecked (`0`)** by default for safety. Only check if direct customer dunning emails are desired. |
-| **Feature Toggles** | Enable/disable PO, Leave, Expense, Daily Summary, or Overdue alerts independently |
-
-### B. Register Webhook with Telegram
-Once your ERPNext site has an active HTTPS domain, register your webhook using:
+### 2. Obtain the Image
+Either **load the exported TAR** provided by the developer:
 ```bash
-curl -X POST "https://api.telegram.org/bot<YOUR_BOT_TOKEN>/setWebhook" \
-     -H "Content-Type: application/json" \
-     -d '{
-       "url": "https://<your-erpnext-domain>/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook",
-       "secret_token": "<YOUR_WEBHOOK_SECRET_TOKEN>",
-       "allowed_updates": ["message", "callback_query"]
-     }'
+docker load -i telegram-approvals-erpnext-v15.tar
 ```
-
-### C. Telegram User Mapping (`Telegram User Mapping` DocType)
-1. Instruct each manager/approver to open your Telegram bot and send `/start`.
-2. The bot will instantly respond with their **Telegram Chat ID**.
-3. In ERPNext, create a new record in **Telegram User Mapping**:
-   - **ERPNext User:** Select the user's ERPNext account (e.g. `john@example.com`).
-   - **Telegram Chat ID:** Enter the numeric chat ID (e.g. `987654321`).
-   - **Permissions:** Check `Can Approve Purchase Orders`, `Can Approve Leave Applications`, `Can Approve Expense Claims`, and/or `Receive Daily Summary`.
-   - **Is Active:** Checked (`1`).
-
----
-
-## 💻 3. Deployment Instructions (Frappe Bench Environment)
-
-Deploying to an official Frappe Bench staging or production server:
-
+Or **pull from a container registry** (if published):
 ```bash
-# 1. Access your frappe-bench directory
-cd /home/frappe/frappe-bench
-
-# 2. Get the custom app from the Risna branch
-bench get-app https://github.com/Hashnate/ERPnext_Dev_Sri.git --branch risna telegram_approvals_alerts
-
-# 3. Install the app onto your site
-bench --site erp.example.com install-app telegram_approvals_alerts
-
-# 4. Migrate site database schema
-bench --site erp.example.com migrate
-
-# 5. Restart background workers and web server
-bench restart
+docker pull <dockerhub-username>/telegram-approvals-erpnext:v15
 ```
-
----
-
-## 🧪 4. Testing
-
-### Running the Test Suite Locally
-All 84 unit, A/B comparative, and regression tests run under standard Python and pytest:
+Or **build locally** from this directory:
 ```bash
 cd telegram_approvals_alerts
-python -m pytest -v
+docker build -t telegram-approvals-erpnext:v15 .
 ```
 
-### Running Tests in Docker (Recommended for Testing & QA)
-Run the entire 84-test suite inside a clean, isolated Linux container:
+### 3. Configure Environment Variables
+Copy `.env.example` to `.env` (never commit `.env`):
+```bash
+cp .env.example .env
+```
+Review `.env` and set your local test `ADMIN_PASSWORD` and `MYSQL_ROOT_PASSWORD`. Keep `MOCK_TELEGRAM_MODE=1` and `TELEGRAM_MOCK_MODE=1` enabled for safe testing. If you pulled from a registry, set `ERPNEXT_TELEGRAM_IMAGE=<dockerhub-username>/telegram-approvals-erpnext:v15` in `.env`.
+
+### 4. Start All Containers
+```bash
+docker compose up -d
+```
+Watch initial site provisioning (takes ~1–3 minutes on first run while `create-site` initializes MariaDB, installs `erpnext`, `hrms`, and `telegram_approvals_alerts`, runs migrations, and seeds demo records):
+```bash
+docker compose logs -f create-site
+```
+Verify all services are healthy/running:
+```bash
+docker compose ps
+```
+
+### 5. Access in Browser
+- **ERPNext Web UI:** `http://localhost:8080`
+  - **Username:** `Administrator`
+  - **Password:** the `ADMIN_PASSWORD` value you set in `.env`
+- **Mailpit Email Inspector (Local SMTP):** `http://localhost:8025`
+
+See **[TESTER_GUIDE.md](TESTER_GUIDE.md)** for step-by-step instructions to test every approval flow, daily summary, overdue invoice reminders, email alerts, and Telegram logs.
+
+---
+
+## Switching to Real Telegram Bot API (Production)
+
+To switch from Mock Mode to real Telegram:
+1. Obtain a Bot Token from `@BotFather` and a webhook secret (`openssl rand -hex 24`).
+2. Update `.env`:
+   ```env
+   MOCK_TELEGRAM_MODE=0
+   TELEGRAM_MOCK_MODE=0
+   TELEGRAM_BOT_TOKEN=<your-bot-token>
+   TELEGRAM_BOT_USERNAME=@your_bot_username
+   TELEGRAM_WEBHOOK_SECRET=<your-webhook-secret>
+   TELEGRAM_OWNER_CHAT_ID=<owner-numeric-chat-id>
+   TELEGRAM_ACCOUNTS_CHAT_ID=<accounts-chat-or-group-id>
+   ```
+3. Recreate containers (`docker compose up -d --force-recreate`) and uncheck **Enable Mock Telegram API Mode** in ERPNext **Telegram Settings** if needed.
+4. Expose ERPNext over **HTTPS** and register the webhook via `Telegram Settings` / `register_webhook` (see [TELEGRAM_SETUP_GUIDE.md](TELEGRAM_SETUP_GUIDE.md)).
+
+---
+
+## Automated Unit & Mock Tests
+
+### Run Locally with Python
+```bash
+cd telegram_approvals_alerts
+python -m pytest -v --tb=short
+python run_mock_simulation.py
+```
+
+### Run Inside Isolated Test Container
 ```bash
 docker compose -f docker-compose.test.yml up --build
 ```
-Or directly with the Docker CLI:
-```bash
-docker build -f Dockerfile.test -t telegram_approvals_test .
-docker run --rm telegram_approvals_test
-```
-For detailed Docker deployment, environment configuration, and staging instructions, refer to **[DOCKER_GUIDE.md](DOCKER_GUIDE.md)**.
 
-See **[TEST_REPORT.md](TEST_REPORT.md)** and **[TEST_SUMMARY.md](TEST_SUMMARY.md)** for detailed test breakdown, A/B matrices, and bug resolution logs.
-
-### Running Tests in Frappe Bench
+### Run Inside Live ERPNext Bench Container
 ```bash
-bench --site erp.example.com run-tests --app telegram_approvals_alerts
+docker compose exec backend /home/frappe/frappe-bench/env/bin/pytest -v --tb=short /home/frappe/frappe-bench/apps/telegram_approvals_alerts
 ```
 
 ---
 
-## 🔒 Security Best Practices
+## Exporting & Distributing the Docker Image
 
-1. **Webhook Authentication:** Every incoming webhook is validated using `X-Telegram-Bot-Api-Secret-Token` (checked case-insensitively) via constant-time comparison (`hmac.compare_digest`). Unauthorized requests return HTTP 401.
-2. **ERPNext User Validation:** Mapped users must be active in `tabUser` (`enabled = 1`). Deactivated users in ERPNext are blocked immediately, even if mapping is active.
-3. **Duplicate Decision Prevention:** Documents in submitted, cancelled, approved, or rejected states are locked against subsequent duplicate clicks or conflicting decisions.
-4. **HTML Injection Protection:** Dynamic text in Telegram messages is sanitized with `html.escape()` to prevent syntax corruption or injection into Telegram's HTML parser.
-5. **Credential Sanitization:** All bot tokens, passwords, and secrets are automatically masked (`******`) before writing to `Telegram Log` or system logs.
-6. **Permission Boundaries:** Approvals strictly evaluate `frappe.has_permission()`, assigned approver fields (`doc.leave_approver`, `doc.expense_approver`), and existing ERPNext Workflow transitions.
-7. **No Hardcoded Credentials:** SMTP credentials and Telegram secrets are dynamically sourced from encrypted database DocTypes.
+### Export Image as a TAR Archive
+```bash
+# Uncompressed TAR
+docker save -o telegram-approvals-erpnext-v15.tar telegram-approvals-erpnext:v15
 
+# Or gzip-compressed TAR (smaller for sharing)
+docker save telegram-approvals-erpnext:v15 | gzip > telegram-approvals-erpnext-v15.tar.gz
+```
+The tester loads it with:
+```bash
+docker load -i telegram-approvals-erpnext-v15.tar
+# (or: docker load -i telegram-approvals-erpnext-v15.tar.gz)
+```
+
+### Push Image to Docker Hub (or Another Registry)
+```bash
+docker login
+docker tag telegram-approvals-erpnext:v15 <dockerhub-username>/telegram-approvals-erpnext:v15
+docker push <dockerhub-username>/telegram-approvals-erpnext:v15
+```
+The tester can then pull and run it by setting `ERPNEXT_TELEGRAM_IMAGE=<dockerhub-username>/telegram-approvals-erpnext:v15` in `.env` and running `docker compose up -d`.
+
+---
+
+## Documentation Index
+
+- **[TESTER_GUIDE.md](TESTER_GUIDE.md)** — Tester login, Mock Mode UI & API walkthrough for every feature
+- **[FEATURE_TEST_REPORT.md](FEATURE_TEST_REPORT.md)** — Feature-wise verification & test status report
+- **[TELEGRAM_SETUP_GUIDE.md](TELEGRAM_SETUP_GUIDE.md)** — Live `@BotFather` and HTTPS webhook setup
+- **[PRODUCTION_DEPLOYMENT_GUIDE.md](PRODUCTION_DEPLOYMENT_GUIDE.md)** — Production hardening checklist
+- **[DOCKER_GUIDE.md](DOCKER_GUIDE.md)** — Additional Docker test-runner notes
