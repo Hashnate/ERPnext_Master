@@ -147,6 +147,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *telegram_env
+      SITE_NAME: ${SITE_NAME:-frontend}
     depends_on:
       create-site:
         condition: service_completed_successfully
@@ -154,11 +155,11 @@ services:
       - sites:/home/frappe/frappe-bench/sites
       - logs:/home/frappe/frappe-bench/logs
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/api/method/ping || exit 1"]
+      test: ["CMD-SHELL", "curl -sf -H \"X-Frappe-Site-Name: $${SITE_NAME:-frontend}\" http://127.0.0.1:8000/api/method/ping || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10
-      start_period: 20s
+      start_period: 40s
 
   frontend:
     <<: *custom_image
