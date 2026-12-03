@@ -1,11 +1,13 @@
 """
 Idempotent bootstrapper for ERPNext + telegram_approvals_alerts tester environment.
 Configures Telegram Settings from environment variables and creates minimal demo
-master data (Company, Supplier, Item, Customer, Employee, Leave Allocation,
-Overdue Sales Invoice, Telegram User Mapping, and optional Mailpit Email Account)
+master data (Company, Fiscal Year, Price Lists, Supplier, Item, Customer, Employee,
+Leave Type, Leave Allocation, Expense Claim Type, Overdue Sales Invoice,
+Telegram User Mapping, and Mailpit Email Account)
 so a QA tester can immediately test every feature in Mock Telegram Mode.
 """
 
+import datetime
 import os
 import sys
 
@@ -14,9 +16,49 @@ def _is_truthy(val: str) -> bool:
     return (val or "").strip().lower() in ("1", "true", "yes", "on")
 
 
+def _ensure_fiscal_year(frappe, year: int) -> str:
+    """Create Fiscal Year for `year` if it does not exist yet."""
+    year_str = str(year)
+    if not frappe.db.exists("Fiscal Year", year_str):
+        frappe.get_doc(
+            {
+                "doctype": "Fiscal Year",
+                "year": year_str,
+                "year_start_date": f"{year_str}-01-01",
+                "year_end_date": f"{year_str}-12-31",
+            }
+        ).insert(ignore_permissions=True)
+    return year_str
+
+
+def _ensure_price_lists(frappe, currency: str = "USD") -> None:
+    """Ensure Standard Buying and Standard Selling price lists exist."""
+    for name, buying, selling in (
+        ("Standard Buying", 1, 0),
+        ("Standard Selling", 0, 1),
+    ):
+        if not frappe.db.exists("Price List", name):
+            frappe.get_doc(
+                {
+                    "doctype": "Price List",
+                    "price_list_name": name,
+                    "enabled": 1,
+                    "buying": buying,
+                    "selling": selling,
+                    "currency": currency,
+                }
+            ).insert(ignore_permissions=True)
+
+
 def main() -> None:
-    bench_sites = "/home/frappe/frappe-bench/sites"
+    bench_sites = os.environ.get("SITES_PATH", "/home/frappe/frappe-bench/sites").strip() or "/home/frappe/frappe-bench/sites"
     site_name = os.environ.get("SITE_NAME", "frontend").strip() or "frontend"
+
+    # Frappe's logger resolves `../logs/<file>.log` relative to CWD (expecting CWD=sites/).
+    bench_root = os.path.dirname(os.path.abspath(bench_sites))
+    os.makedirs(os.path.join(bench_root, "logs"), exist_ok=True)
+    os.makedirs(os.path.join(bench_sites, site_name, "logs"), exist_ok=True)
+    os.chdir(bench_sites)
 
     import frappe
 
@@ -112,6 +154,7 @@ def main() -> None:
                         "domain": "example.local",
                         "enable_outgoing": 1,
                         "default_outgoing": 1,
+                        "always_use_account_email_id_as_sender": 1,
                         "smtp_server": "mailpit",
                         "smtp_port": 1025,
                         "use_tls": 0,
@@ -133,10 +176,24 @@ def main() -> None:
                 install_fixtures = None
 
             try:
+                if install_fixtures and not frappe.db.exists("Party Type", "Employee"):
+                    install_fixtures("United States")
+
                 if not frappe.db.exists("Currency", "USD"):
                     frappe.get_doc({"doctype": "Currency", "currency_name": "USD", "enabled": 1}).insert(
                         ignore_permissions=True
                     )
+                else:
+                    frappe.db.set_value("Currency", "USD", "enabled", 1)
+
+                today = datetime.date.today()
+                fy_name = _ensure_fiscal_year(frappe, today.year)
+                prev_day = today - datetime.timedelta(days=15)
+                if prev_day.year != today.year:
+                    _ensure_fiscal_year(frappe, prev_day.year)
+
+                _ensure_price_lists(frappe, currency="USD")
+
                 company_name = "Demo Agri Corp"
                 company = frappe.get_doc(
                     {
@@ -145,12 +202,25 @@ def main() -> None:
                         "abbr": "DAC",
                         "default_currency": "USD",
                         "country": "United States",
+                        "create_chart_of_accounts_based_on": "Standard Template",
                     }
                 )
                 company.insert(ignore_permissions=True)
 
+                # Set default expense claim payable account for HRMS Expense Claim submissions
+                payable_acc = frappe.db.get_value(
+                    "Account",
+                    {"company": company_name, "account_type": "Payable", "is_group": 0},
+                    "name",
+                )
+                if payable_acc and frappe.get_meta("Company").has_field("default_expense_claim_payable_account"):
+                    frappe.db.set_value(
+                        "Company", company_name, "default_expense_claim_payable_account", payable_acc
+                    )
+
                 frappe.db.set_single_value("Global Defaults", "default_company", company_name)
                 frappe.db.set_single_value("Global Defaults", "default_currency", "USD")
+                frappe.db.set_single_value("Global Defaults", "current_fiscal_year", fy_name)
 
                 # Supplier & Item for Purchase Orders
                 if not frappe.db.exists("Supplier Group", "All Supplier Groups"):
@@ -204,8 +274,8 @@ def main() -> None:
                         }
                     ).insert(ignore_permissions=True)
 
-                # Employee + Leave Type + Leave Allocation for Leave Application & Expense Claim testing
-                emp_list = frappe.get_all("Employee", limit=1)
+                # Employee + Leave Type + Leave Allocation + Expense Claim Type for HRMS testing
+                emp_list = frappe.get_all("Employee", limit=1, pluck="name")
                 if not emp_list:
                     emp = frappe.get_doc(
                         {
@@ -222,6 +292,89 @@ def main() -> None:
                         }
                     )
                     emp.insert(ignore_permissions=True)
+                    emp_name = emp.name
+                else:
+                    emp_name = emp_list[0]
+
+                if frappe.db.exists("DocType", "Leave Type"):
+                    if not frappe.db.exists("Leave Type", "Casual Leave"):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Leave Type",
+                                "leave_type_name": "Casual Leave",
+                                "max_leaves_allowed": 12,
+                                "allow_negative": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+
+                    if frappe.db.exists("DocType", "Leave Allocation") and not frappe.db.exists(
+                        "Leave Allocation",
+                        {"employee": emp_name, "leave_type": "Casual Leave", "docstatus": 1},
+                    ):
+                        alloc = frappe.get_doc(
+                            {
+                                "doctype": "Leave Allocation",
+                                "employee": emp_name,
+                                "leave_type": "Casual Leave",
+                                "company": company_name,
+                                "from_date": f"{today.year}-01-01",
+                                "to_date": f"{today.year}-12-31",
+                                "new_leaves_allocated": 12,
+                                "total_leaves_allocated": 12,
+                            }
+                        )
+                        alloc.insert(ignore_permissions=True)
+                        alloc.submit()
+
+                if frappe.db.exists("DocType", "Expense Claim Type"):
+                    expense_acc = frappe.db.get_value(
+                        "Account",
+                        {"company": company_name, "root_type": "Expense", "is_group": 0},
+                        "name",
+                    )
+                    if not frappe.db.exists("Expense Claim Type", "Travel"):
+                        ect = frappe.get_doc(
+                            {
+                                "doctype": "Expense Claim Type",
+                                "expense_type": "Travel",
+                                "accounts": (
+                                    [{"company": company_name, "default_account": expense_acc}]
+                                    if expense_acc
+                                    else []
+                                ),
+                            }
+                        )
+                        ect.insert(ignore_permissions=True)
+                    elif expense_acc and not frappe.db.exists(
+                        "Expense Claim Account", {"parent": "Travel", "company": company_name}
+                    ):
+                        ect = frappe.get_doc("Expense Claim Type", "Travel")
+                        ect.append("accounts", {"company": company_name, "default_account": expense_acc})
+                        ect.save(ignore_permissions=True)
+
+                # Seed one overdue submitted Sales Invoice for overdue reminder testing
+                if frappe.db.count("Sales Invoice") == 0:
+                    inv = frappe.get_doc(
+                        {
+                            "doctype": "Sales Invoice",
+                            "customer": "AgriMart Retailers",
+                            "company": company_name,
+                            "currency": "USD",
+                            "set_posting_time": 1,
+                            "posting_date": (today - datetime.timedelta(days=15)).isoformat(),
+                            "due_date": (today - datetime.timedelta(days=5)).isoformat(),
+                            "items": [
+                                {
+                                    "item_code": "FERTILIZER-50KG",
+                                    "qty": 2,
+                                    "rate": 150.0,
+                                }
+                            ],
+                        }
+                    )
+                    inv.insert(ignore_permissions=True)
+                    inv.submit()
+
                 frappe.db.commit()
             except Exception as seed_err:
                 frappe.db.rollback()

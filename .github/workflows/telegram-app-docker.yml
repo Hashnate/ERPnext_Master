@@ -114,9 +114,9 @@ jobs:
 
           docker compose up -d
           echo "Waiting for create-site to finish provisioning..."
-          for i in $(seq 1 60); do
+          for i in $(seq 1 90); do
             STATUS=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "pending")
-            echo "[$i/60] create-site status: $STATUS"
+            echo "[$i/90] create-site status: $STATUS"
             if [ "$STATUS" = "exited:0" ]; then
               break
             elif echo "$STATUS" | grep -q "^exited:"; then
@@ -126,28 +126,38 @@ jobs:
             sleep 5
           done
 
+          FINAL_CREATE_SITE=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "unknown")
+          if [ "$FINAL_CREATE_SITE" != "exited:0" ]; then
+            echo "create-site did not exit cleanly: $FINAL_CREATE_SITE"
+            docker compose logs create-site
+            exit 1
+          fi
+
           echo "Waiting for ERPNext frontend health..."
-          for i in $(seq 1 30); do
+          PING_OK=0
+          for i in $(seq 1 36); do
             if curl -sf http://127.0.0.1:8080/api/method/ping; then
               echo ""
               echo "ERPNext ping succeeded!"
+              PING_OK=1
               break
             fi
             sleep 5
           done
+          if [ "$PING_OK" != "1" ]; then
+            echo "ERPNext frontend failed to become healthy"
+            exit 1
+          fi
 
           docker compose ps
           curl -sf http://127.0.0.1:8080/api/method/ping
           docker compose exec -T backend bench --site frontend list-apps
           docker compose exec -T backend /home/frappe/frappe-bench/env/bin/pytest -v --tb=short /home/frappe/frappe-bench/apps/telegram_approvals_alerts
-
-          curl -sf -c /tmp/ci_cookies.txt -X POST http://127.0.0.1:8080/api/method/login \
-            -H "Content-Type: application/json" \
-            -d '{"usr":"Administrator","pwd":"ci_test_admin_password"}'
-          curl -sf -b /tmp/ci_cookies.txt http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_status
-          curl -sf -b /tmp/ci_cookies.txt -X POST http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.trigger_daily_summary
-          curl -sf -b /tmp/ci_cookies.txt "http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_telegram_logs?limit=5"
-          rm -f /tmp/ci_cookies.txt
+          docker compose exec -T -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python \
+            /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_stack.py
+          curl -sf http://127.0.0.1:8025/api/v1/messages | head -c 500
+          echo ""
 
       - name: Dump Compose Logs on Failure
         if: failure()

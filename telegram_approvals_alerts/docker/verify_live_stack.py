@@ -1,0 +1,339 @@
+"""
+Live end-to-end verification script for the Docker Compose ERPNext + HRMS +
+telegram_approvals_alerts stack in Mock Telegram Mode.
+
+Runs inside the `backend` container and exercises:
+- Installed apps & required custom DocTypes
+- Website health (/api/method/ping, /login) via `frontend` Nginx
+- Mock Telegram Mode status API
+- Purchase Order approval & rejection roundtrips
+- Leave Application approval & rejection roundtrips
+- Expense Claim approval & rejection roundtrips
+- Daily Summary & Overdue Invoice Reminder jobs
+- Email delivery to Mailpit & Telegram Log audit records
+"""
+
+import datetime
+import http.cookiejar
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+
+class _HttpSession:
+    def __init__(self, base_url: str):
+        self.base_url = base_url.rstrip("/")
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+
+    def get(self, path: str) -> tuple[int, str]:
+        req = urllib.request.Request(f"{self.base_url}{path}", method="GET")
+        with self.opener.open(req, timeout=30) as resp:
+            return resp.getcode(), resp.read().decode("utf-8", errors="replace")
+
+    def get_json(self, path: str) -> dict:
+        code, body = self.get(path)
+        assert code == 200, f"GET {path} returned {code}: {body}"
+        return json.loads(body)
+
+    def post_json(self, path: str, payload: dict) -> dict:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=data,
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with self.opener.open(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8", errors="replace")
+            assert resp.getcode() == 200, f"POST {path} returned {resp.getcode()}: {body}"
+            return json.loads(body)
+
+
+def main() -> None:
+    bench_sites = os.environ.get("SITES_PATH", "/home/frappe/frappe-bench/sites").strip() or "/home/frappe/frappe-bench/sites"
+    site_name = os.environ.get("SITE_NAME", "frontend").strip() or "frontend"
+    frontend_url = os.environ.get("FRONTEND_URL", "http://frontend:8080").strip()
+    mailpit_url = os.environ.get("MAILPIT_URL", "http://mailpit:8025").strip()
+    admin_password = os.environ.get("ADMIN_PASSWORD", "").strip()
+    if not admin_password:
+        raise RuntimeError("ADMIN_PASSWORD environment variable must be set for live verification.")
+
+    os.chdir(bench_sites)
+
+    import frappe
+
+    frappe.init(site=site_name, sites_path=bench_sites)
+    frappe.connect()
+
+    try:
+        # 1. Installed apps & DocTypes
+        installed_apps = set(frappe.get_installed_apps())
+        for app in ("frappe", "erpnext", "hrms", "telegram_approvals_alerts"):
+            assert app in installed_apps, f"Missing installed app: {app} (found: {sorted(installed_apps)})"
+        print(f"[verify] Installed apps verified: {sorted(installed_apps)}")
+
+        for dt in ("Telegram Settings", "Telegram User Mapping", "Telegram Log"):
+            assert frappe.db.exists("DocType", dt), f"Required DocType missing: {dt}"
+        print("[verify] Required custom DocTypes verified.")
+
+        settings = frappe.get_single("Telegram Settings")
+        assert int(settings.enabled or 0) == 1, "Telegram Settings.enabled must be 1"
+        assert int(settings.mock_mode or 0) == 1, "Telegram Settings.mock_mode must be 1"
+        assert frappe.db.exists("Telegram User Mapping", {"user": "Administrator", "is_active": 1}), (
+            "Active Administrator Telegram User Mapping missing"
+        )
+        assert frappe.db.exists("Email Account", {"default_outgoing": 1}), (
+            "Default outgoing Email Account (Mailpit) missing"
+        )
+
+        # 2. Frontend HTTP checks & Mock Status
+        http = _HttpSession(frontend_url)
+        ping_res = http.get_json("/api/method/ping")
+        assert ping_res.get("message") == "pong", f"Unexpected ping response: {ping_res}"
+        login_code, login_html = http.get("/login")
+        assert login_code == 200 and "<html" in login_html.lower(), "Login page did not return HTML 200"
+
+        http.post_json("/api/method/login", {"usr": "Administrator", "pwd": admin_password})
+        status_res = http.get_json("/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_status")["message"]
+        assert status_res["mock_mode_enabled"] is True, f"Mock mode not enabled: {status_res}"
+        print("[verify] Frontend health, login, and Mock Telegram Mode verified.")
+
+        # Resolve seeded master data
+        company = frappe.db.get_single_value("Global Defaults", "default_company") or "Demo Agri Corp"
+        supplier = frappe.get_all("Supplier", limit=1, pluck="name")[0]
+        item_code = frappe.get_all("Item", filters={"is_stock_item": 0}, limit=1, pluck="name")[0]
+        employee = frappe.get_all("Employee", limit=1, pluck="name")[0]
+        leave_type = frappe.get_all("Leave Type", limit=1, pluck="name")[0]
+        ect = frappe.get_all("Expense Claim Type", limit=1, pluck="name")[0]
+        payable_acc = frappe.db.get_value(
+            "Company", company, "default_expense_claim_payable_account"
+        ) or frappe.db.get_value("Account", {"company": company, "account_type": "Payable", "is_group": 0}, "name")
+
+        today = datetime.date.today()
+        today_str = today.isoformat()
+
+        # 3. Purchase Order Approve & Reject
+        po_approve = frappe.get_doc(
+            {
+                "doctype": "Purchase Order",
+                "supplier": supplier,
+                "company": company,
+                "transaction_date": today_str,
+                "schedule_date": (today + datetime.timedelta(days=5)).isoformat(),
+                "items": [{"item_code": item_code, "qty": 3, "rate": 40.0}],
+            }
+        ).insert(ignore_permissions=True)
+        po_reject = frappe.get_doc(
+            {
+                "doctype": "Purchase Order",
+                "supplier": supplier,
+                "company": company,
+                "transaction_date": today_str,
+                "schedule_date": (today + datetime.timedelta(days=5)).isoformat(),
+                "items": [{"item_code": item_code, "qty": 2, "rate": 25.0}],
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Purchase Order", "docname": po_approve.name, "action": "approve"},
+        )["message"]
+        assert res["result"]["success"] is True, f"PO approve failed: {res}"
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Purchase Order", "docname": po_reject.name, "action": "reject"},
+        )["message"]
+        assert res["result"]["success"] is True, f"PO reject failed: {res}"
+
+        frappe.db.commit()
+        frappe.clear_document_cache()
+        po_app_doc = frappe.get_doc("Purchase Order", po_approve.name)
+        po_rej_doc = frappe.get_doc("Purchase Order", po_reject.name)
+        assert po_app_doc.docstatus == 1, f"Expected PO docstatus 1, got {po_app_doc.docstatus}"
+        assert po_rej_doc.status == "Cancelled", f"Expected PO status Cancelled, got {po_rej_doc.status}"
+        assert frappe.db.exists(
+            "Comment", {"reference_doctype": "Purchase Order", "reference_name": po_approve.name}
+        ), "PO approval audit comment missing"
+        print(f"[verify] Purchase Order approve ({po_approve.name}) & reject ({po_reject.name}) verified.")
+
+        # 4. Leave Application Approve & Reject
+        la_approve = frappe.get_doc(
+            {
+                "doctype": "Leave Application",
+                "employee": employee,
+                "company": company,
+                "leave_type": leave_type,
+                "from_date": (today + datetime.timedelta(days=10)).isoformat(),
+                "to_date": (today + datetime.timedelta(days=10)).isoformat(),
+                "leave_approver": "Administrator",
+                "description": "CI live approval test",
+                "status": "Open",
+            }
+        ).insert(ignore_permissions=True)
+        la_reject = frappe.get_doc(
+            {
+                "doctype": "Leave Application",
+                "employee": employee,
+                "company": company,
+                "leave_type": leave_type,
+                "from_date": (today + datetime.timedelta(days=20)).isoformat(),
+                "to_date": (today + datetime.timedelta(days=20)).isoformat(),
+                "leave_approver": "Administrator",
+                "description": "CI live rejection test",
+                "status": "Open",
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Leave Application", "docname": la_approve.name, "action": "approve"},
+        )["message"]
+        assert res["result"]["success"] is True, f"Leave approve failed: {res}"
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Leave Application", "docname": la_reject.name, "action": "reject"},
+        )["message"]
+        assert res["result"]["success"] is True, f"Leave reject failed: {res}"
+
+        frappe.db.commit()
+        frappe.clear_document_cache()
+        la_app_doc = frappe.get_doc("Leave Application", la_approve.name)
+        la_rej_doc = frappe.get_doc("Leave Application", la_reject.name)
+        assert la_app_doc.docstatus == 1 and la_app_doc.status == "Approved", (
+            f"Unexpected Leave approve state: docstatus={la_app_doc.docstatus}, status={la_app_doc.status}"
+        )
+        assert la_rej_doc.status == "Rejected", f"Unexpected Leave reject status: {la_rej_doc.status}"
+        assert frappe.db.exists(
+            "Comment", {"reference_doctype": "Leave Application", "reference_name": la_approve.name}
+        ), "Leave approval audit comment missing"
+        print(f"[verify] Leave Application approve ({la_approve.name}) & reject ({la_reject.name}) verified.")
+
+        # 5. Expense Claim Approve & Reject
+        ec_approve = frappe.get_doc(
+            {
+                "doctype": "Expense Claim",
+                "employee": employee,
+                "company": company,
+                "posting_date": today_str,
+                "expense_approver": "Administrator",
+                "payable_account": payable_acc,
+                "approval_status": "Draft",
+                "remark": "CI live approval test",
+                "expenses": [
+                    {
+                        "expense_date": today_str,
+                        "expense_type": ect,
+                        "amount": 55.0,
+                        "sanctioned_amount": 55.0,
+                    }
+                ],
+            }
+        ).insert(ignore_permissions=True)
+        ec_reject = frappe.get_doc(
+            {
+                "doctype": "Expense Claim",
+                "employee": employee,
+                "company": company,
+                "posting_date": today_str,
+                "expense_approver": "Administrator",
+                "payable_account": payable_acc,
+                "approval_status": "Draft",
+                "remark": "CI live rejection test",
+                "expenses": [
+                    {
+                        "expense_date": today_str,
+                        "expense_type": ect,
+                        "amount": 35.0,
+                        "sanctioned_amount": 35.0,
+                    }
+                ],
+            }
+        ).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Expense Claim", "docname": ec_approve.name, "action": "approve"},
+        )["message"]
+        assert res["result"]["success"] is True, f"Expense approve failed: {res}"
+
+        res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.simulate_approval_action",
+            {"doctype": "Expense Claim", "docname": ec_reject.name, "action": "reject"},
+        )["message"]
+        assert res["result"]["success"] is True, f"Expense reject failed: {res}"
+
+        frappe.db.commit()
+        frappe.clear_document_cache()
+        ec_app_doc = frappe.get_doc("Expense Claim", ec_approve.name)
+        ec_rej_doc = frappe.get_doc("Expense Claim", ec_reject.name)
+        assert ec_app_doc.docstatus == 1 and ec_app_doc.approval_status == "Approved", (
+            f"Unexpected Expense approve state: docstatus={ec_app_doc.docstatus}, approval_status={ec_app_doc.approval_status}"
+        )
+        assert ec_rej_doc.approval_status == "Rejected", (
+            f"Unexpected Expense reject status: {ec_rej_doc.approval_status}"
+        )
+        assert frappe.db.exists(
+            "Comment", {"reference_doctype": "Expense Claim", "reference_name": ec_approve.name}
+        ), "Expense Claim approval audit comment missing"
+        print(f"[verify] Expense Claim approve ({ec_approve.name}) & reject ({ec_reject.name}) verified.")
+
+        # 6. Daily Summary & Overdue Invoice Reminder Jobs
+        daily_res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.trigger_daily_summary", {}
+        )["message"]
+        assert daily_res["status"] == "executed", f"Daily summary failed: {daily_res}"
+
+        overdue_res = http.post_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.trigger_overdue_reminders", {}
+        )["message"]
+        assert overdue_res["status"] == "executed", f"Overdue reminders failed: {overdue_res}"
+
+        frappe.db.commit()
+        assert frappe.db.exists("Telegram Log", {"action": "daily_summary", "status": "Success"}), (
+            "daily_summary audit log missing"
+        )
+        assert frappe.db.exists("Telegram Log", {"action": "overdue_alert", "status": "Success"}), (
+            "overdue_alert audit log missing"
+        )
+        print("[verify] Daily Summary & Overdue Invoice Reminder jobs verified.")
+
+        # 7. Email Notifications (Mailpit) & Audit Logs
+        from frappe.email.queue import flush as flush_email_queue
+
+        flush_email_queue()
+        frappe.db.commit()
+
+        with urllib.request.urlopen(f"{mailpit_url.rstrip('/')}/api/v1/messages", timeout=15) as resp:
+            mailpit_data = json.loads(resp.read().decode("utf-8"))
+        total_emails = int(mailpit_data.get("total", 0))
+        assert total_emails >= 1, f"Expected >= 1 email delivered to Mailpit, got {total_emails}"
+        print(f"[verify] Mailpit SMTP delivery verified ({total_emails} email(s) captured).")
+
+        logs_res = http.get_json(
+            "/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_telegram_logs?limit=50"
+        )["message"]
+        assert logs_res["mock_file_events_count"] >= 6, (
+            f"Expected >= 6 mock file events, got {logs_res['mock_file_events_count']}"
+        )
+        assert len(logs_res["telegram_log_records"]) >= 8, (
+            f"Expected >= 8 Telegram Log records, got {len(logs_res['telegram_log_records'])}"
+        )
+        print(
+            f"[verify] Audit & Mock logs verified: {logs_res['mock_file_events_count']} mock JSONL events, "
+            f"{len(logs_res['telegram_log_records'])} Telegram Log records."
+        )
+        print("[verify] ALL LIVE ERPNEXT + HRMS + MOCK TELEGRAM CHECKS PASSED!")
+    finally:
+        frappe.destroy()
+
+
+if __name__ == "__main__":
+    main()

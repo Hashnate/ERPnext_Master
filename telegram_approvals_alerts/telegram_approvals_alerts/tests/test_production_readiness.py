@@ -464,3 +464,66 @@ def test_modules_txt_maps_to_importable_frappe_module_with_doctypes():
             dt_meta = json.loads(dt_json.read_text(encoding="utf-8"))
             assert dt_meta["module"] == mod_name
             importlib.import_module(f"telegram_approvals_alerts.{scrubbed}.doctype.{dt_dir}.{dt_dir}")
+
+
+def test_bootstrap_tester_data_chdirs_to_sites_before_frappe_init(tmp_path, monkeypatch):
+    """Regression: bootstrap_tester_data must chdir to sites/ so Frappe's ../logs/ resolves inside bench."""
+    import importlib.util
+    import os
+    import sys
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    bench_dir = tmp_path / "frappe-bench"
+    sites_dir = bench_dir / "sites"
+    site_dir = sites_dir / "frontend"
+    site_dir.mkdir(parents=True)
+
+    bootstrap_path = Path(__file__).resolve().parent.parent.parent / "docker" / "bootstrap_tester_data.py"
+    spec = importlib.util.spec_from_file_location("bootstrap_tester_data", bootstrap_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    observed_cwds = []
+    fake_frappe = SimpleNamespace()
+
+    def fake_init(site=None, sites_path=None):
+        observed_cwds.append(("init", os.getcwd(), site, sites_path))
+
+    def fake_connect():
+        observed_cwds.append(("connect", os.getcwd()))
+        # Simulate Frappe's logger.py resolving ../logs/database.log from CWD
+        assert (Path(os.getcwd()) / ".." / "logs").resolve() == (bench_dir / "logs").resolve()
+
+    fake_settings = MockFrappeDoc(
+        "Telegram Settings",
+        enabled=0,
+        mock_mode=0,
+        bot_username="",
+        owner_chat_id="",
+        accounts_chat_id="",
+    )
+    fake_frappe.init = fake_init
+    fake_frappe.connect = fake_connect
+    fake_frappe.destroy = MagicMock()
+    fake_frappe.get_single = MagicMock(return_value=fake_settings)
+    fake_frappe.get_doc = MagicMock(return_value=MagicMock(insert=MagicMock()))
+    fake_frappe.db = SimpleNamespace(
+        exists=MagicMock(return_value=True),
+        count=MagicMock(return_value=1),
+        commit=MagicMock(),
+    )
+
+    monkeypatch.setenv("SITES_PATH", str(sites_dir))
+    monkeypatch.setenv("SITE_NAME", "frontend")
+    monkeypatch.setenv("SEED_DEMO_DATA", "0")
+    monkeypatch.chdir(bench_dir)
+    monkeypatch.setitem(sys.modules, "frappe", fake_frappe)
+
+    mod.main()
+
+    assert observed_cwds[0][0] == "init"
+    assert Path(observed_cwds[0][1]).resolve() == sites_dir.resolve()
+    assert observed_cwds[1][0] == "connect"
+    assert (bench_dir / "logs").is_dir()
+    assert (site_dir / "logs").is_dir()
