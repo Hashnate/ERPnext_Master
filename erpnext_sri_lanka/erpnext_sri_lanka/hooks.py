@@ -21,6 +21,11 @@ doc_events = {
 			"erpnext_sri_lanka.sri_lanka.bank_payment.validate_bank_swift_number",
 		],
 	},
+	"Bank Account": {
+		"validate": [
+			"erpnext_sri_lanka.sri_lanka.bank_payment.validate_bank_account_sri_lanka",
+		],
+	},
 	"Journal Entry": {
 		"validate": [
 			"erpnext_sri_lanka.sri_lanka.payroll.append_employer_epf_etf_to_payroll_jv",
@@ -50,7 +55,25 @@ doc_events = {
 			"erpnext_sri_lanka.sri_lanka.vat_core.validate_platform_vat_on_invoice",
 		],
 	},
+	"Employee": {
+		"validate": [
+			"erpnext_sri_lanka.sri_lanka.payroll.validate_employee_sri_lanka_fields",
+		],
+	},
+	"Customer": {
+		"validate": [
+			"erpnext_sri_lanka.sri_lanka.vat_core.validate_party_vat_identifiers",
+		],
+	},
+	"Supplier": {
+		"validate": [
+			"erpnext_sri_lanka.sri_lanka.vat_core.validate_party_vat_identifiers",
+		],
+	},
 	"Company": {
+		"validate": [
+			"erpnext_sri_lanka.sri_lanka.vat_core.validate_party_vat_identifiers",
+		],
 		"after_rename": "erpnext_sri_lanka.sri_lanka.vat_core.rename_sri_lanka_settings",
 	},
 }

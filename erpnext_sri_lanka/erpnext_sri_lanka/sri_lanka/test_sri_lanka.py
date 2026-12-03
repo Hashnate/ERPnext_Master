@@ -985,6 +985,48 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 			)
 		)
 
+	def test_sri_lanka_tin_and_vat_reg_validation(self):
+		from erpnext_sri_lanka.sri_lanka.vat_core import (
+			validate_sri_lanka_tin,
+			validate_sri_lanka_vat_reg_no,
+		)
+
+		self.assertEqual(validate_sri_lanka_tin(" 123456789 "), "123456789")
+		self.assertEqual(validate_sri_lanka_vat_reg_no("123456789-7000"), "123456789-7000")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_tin("12345")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_vat_reg_no("123456789")
+
+	def test_sri_lanka_nic_validation(self):
+		from erpnext_sri_lanka.sri_lanka.payroll import validate_sri_lanka_nic
+
+		self.assertEqual(validate_sri_lanka_nic("901234567v"), "901234567V")
+		self.assertEqual(validate_sri_lanka_nic("199012345678"), "199012345678")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_nic("12345V")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_nic("12345678901")
+
+	def test_sri_lanka_bank_account_and_slips_codes(self):
+		from erpnext_sri_lanka.sri_lanka.bank_payment import (
+			validate_sri_lanka_bank_account_no,
+			validate_sri_lanka_bank_code,
+			validate_sri_lanka_branch_code,
+		)
+
+		self.assertEqual(validate_sri_lanka_bank_account_no("1002-3456-78"), "1002345678")
+		self.assertEqual(validate_sri_lanka_bank_code("7056"), "7056")
+		self.assertEqual(validate_sri_lanka_branch_code("001"), "001")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_bank_account_no("ABC12345")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_bank_account_no("123")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_bank_code("70")
+		with self.assertRaises(frappe.ValidationError):
+			validate_sri_lanka_branch_code("12")
+
 
 if __name__ == "__main__":
 	unittest.main()

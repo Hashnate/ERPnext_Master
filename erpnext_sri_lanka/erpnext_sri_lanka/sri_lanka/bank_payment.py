@@ -558,18 +558,66 @@ def generate_sri_lanka_payroll_bank_file(payroll_entry_name: str, bank_format: s
 
 
 _SWIFT_BIC_RE = re.compile(r"^[A-Za-z]{4}[A-Za-z]{2}[A-Za-z0-9]{2}([A-Za-z0-9]{3})?$")
+_BANK_ACCOUNT_NO_RE = re.compile(r"^\d{6,20}$")
+_SLIPS_BANK_CODE_RE = re.compile(r"^\d{4}$")
+_SLIPS_BRANCH_CODE_RE = re.compile(r"^\d{3}$")
+
+
+def validate_sri_lanka_bank_account_no(account_no: str | None) -> str:
+	"""Validate Sri Lanka bank account number (6-20 digits; spaces/hyphens stripped)."""
+	cleaned = re.sub(r"[\s-]+", "", str(account_no or "").strip())
+	if not cleaned:
+		return ""
+	if not _BANK_ACCOUNT_NO_RE.match(cleaned):
+		frappe.throw(
+			_(
+				"Invalid Bank Account Number '{0}'. Must contain 6 to 20 digits only (no letters or special characters)."
+			).format(account_no)
+		)
+	return cleaned
+
+
+def validate_sri_lanka_bank_code(code: str | None) -> str:
+	"""Validate 4-digit SLIPS bank code."""
+	cleaned = str(code or "").strip()
+	if not cleaned:
+		return ""
+	if not _SLIPS_BANK_CODE_RE.match(cleaned):
+		frappe.throw(_("Invalid Sri Lanka Bank Code '{0}'. Must be a 4-digit numeric SLIPS code.").format(cleaned))
+	return cleaned
+
+
+def validate_sri_lanka_branch_code(code: str | None) -> str:
+	"""Validate 3-digit SLIPS branch code."""
+	cleaned = str(code or "").strip()
+	if not cleaned:
+		return ""
+	if not _SLIPS_BRANCH_CODE_RE.match(cleaned):
+		frappe.throw(_("Invalid Sri Lanka Branch Code '{0}'. Must be a 3-digit numeric SLIPS code.").format(cleaned))
+	return cleaned
 
 
 def validate_bank_swift_number(doc, method=None):
-	"""Validate ISO 9362 SWIFT/BIC format (8 or 11 alphanumeric characters) on Bank."""
+	"""Validate ISO 9362 SWIFT/BIC format and 4-digit SLIPS Bank Code on Bank."""
 	swift = (doc.get("swift_number") or "").strip().upper()
-	if not swift:
+	if swift:
+		doc.swift_number = swift
+		if not _SWIFT_BIC_RE.match(swift):
+			frappe.throw(
+				_(
+					"Invalid SWIFT Number '{0}'. Must be a valid 8 or 11 character ISO 9362 BIC code "
+					"(e.g. CCEYLKLX or CCEYLKLXXXX)."
+				).format(swift)
+			)
+	if doc.get("sri_lanka_bank_code"):
+		doc.sri_lanka_bank_code = validate_sri_lanka_bank_code(doc.sri_lanka_bank_code)
+
+
+def validate_bank_account_sri_lanka(doc, method=None):
+	"""Validate Bank Account Number and 3-digit SLIPS Branch Code on Bank Account."""
+	if getattr(doc, "company", None) and get_region(doc.company) != COUNTRY_NAME:
 		return
-	doc.swift_number = swift
-	if not _SWIFT_BIC_RE.match(swift):
-		frappe.throw(
-			_(
-				"Invalid SWIFT Number '{0}'. Must be a valid 8 or 11 character ISO 9362 BIC code "
-				"(e.g. CCEYLKLX or CCEYLKLXXXX)."
-			).format(swift)
-		)
+	if doc.get("bank_account_no"):
+		doc.bank_account_no = validate_sri_lanka_bank_account_no(doc.bank_account_no)
+	if doc.get("sri_lanka_branch_code"):
+		doc.sri_lanka_branch_code = validate_sri_lanka_branch_code(doc.sri_lanka_branch_code)

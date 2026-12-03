@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 from dataclasses import dataclass
+import re
 
 import frappe
 from frappe import _
@@ -604,6 +605,51 @@ def after_migrate_vat():
 	ensure_vat_custom_fields()
 	ensure_vat_permissions()
 	ensure_vat_ui()
+
+
+_TIN_RE = re.compile(r"^\d{9}$")
+_VAT_REG_RE = re.compile(r"^\d{9}-\d{4}$")
+
+
+def validate_sri_lanka_tin(tin: str | None) -> str:
+	"""Validate Sri Lanka 9-digit Taxpayer Identification Number (TIN)."""
+	cleaned = (tin or "").strip()
+	if not cleaned:
+		return ""
+	if not _TIN_RE.match(cleaned):
+		frappe.throw(
+			_("Invalid Sri Lanka TIN Number '{0}'. Must be a 9-digit number (e.g. 123456789).").format(cleaned)
+		)
+	return cleaned
+
+
+def validate_sri_lanka_vat_reg_no(vat_reg_no: str | None) -> str:
+	"""Validate Sri Lanka VAT Registration Number (e.g. 123456789-7000)."""
+	cleaned = (vat_reg_no or "").strip()
+	if not cleaned:
+		return ""
+	if not _VAT_REG_RE.match(cleaned):
+		frappe.throw(
+			_(
+				"Invalid Sri Lanka VAT Registration Number '{0}'. "
+				"Must be 9 digits followed by a 4-digit suffix (e.g. 123456789-7000)."
+			).format(cleaned)
+		)
+	return cleaned
+
+
+def validate_party_vat_identifiers(doc, method=None):
+	"""Validate Sri Lanka TIN and VAT Registration Number on Company, Customer, and Supplier."""
+	if doc.doctype == "Company":
+		if doc.get("country") != COUNTRY_NAME:
+			return
+	elif doc.get("country") and doc.get("country") != COUNTRY_NAME:
+		return
+
+	if doc.get("tin_number"):
+		doc.tin_number = validate_sri_lanka_tin(doc.tin_number)
+	if doc.get("vat_reg_no"):
+		doc.vat_reg_no = validate_sri_lanka_vat_reg_no(doc.vat_reg_no)
 
 
 def sanitize_return_payment_schedule(doc, method=None):

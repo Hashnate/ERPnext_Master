@@ -6,12 +6,28 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt
 
+from erpnext import get_region
+from erpnext_sri_lanka.sri_lanka.constants import COUNTRY_NAME
+from erpnext_sri_lanka.sri_lanka.vat_core import (
+	validate_sri_lanka_tin,
+	validate_sri_lanka_vat_reg_no,
+)
+
 
 class VATSettings(Document):
 	def validate(self):
 		self.validate_company_unchanged()
 		self.validate_vat_rate()
+		self.validate_registration_numbers()
 		self.validate_accounts()
+
+	def validate_registration_numbers(self):
+		if self.company and get_region(self.company) != COUNTRY_NAME:
+			return
+		if self.get("tin_number"):
+			self.tin_number = validate_sri_lanka_tin(self.tin_number)
+		if self.get("vat_registration_number"):
+			self.vat_registration_number = validate_sri_lanka_vat_reg_no(self.vat_registration_number)
 
 	def validate_vat_rate(self):
 		rate = flt(self.get("default_vat_rate"))

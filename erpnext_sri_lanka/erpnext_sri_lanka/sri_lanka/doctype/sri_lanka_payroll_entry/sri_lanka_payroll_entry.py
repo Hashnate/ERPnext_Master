@@ -12,6 +12,7 @@ from erpnext_sri_lanka.sri_lanka.payroll import (
 	build_payroll_journal_accounts,
 	calculate_payroll_row,
 	get_payroll_settings,
+	validate_sri_lanka_nic,
 )
 
 
@@ -51,6 +52,9 @@ class SriLankaPayrollEntry(Document):
 			if row.employee in seen:
 				frappe.throw(_("Row #{0}: Duplicate employee {1} in payroll run.").format(row.idx, row.employee))
 			seen.add(row.employee)
+
+			if row.get("nic_number"):
+				row.nic_number = validate_sri_lanka_nic(row.nic_number)
 
 			for fieldname, label in (
 				("basic_salary", "Basic Salary"),

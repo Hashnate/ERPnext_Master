@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 from dataclasses import dataclass
+import re
 
 import frappe
 from frappe import _
@@ -626,6 +627,45 @@ def _upsert_deduction_row(doc, component_name: str, amount: float):
 			return
 
 	doc.append("deductions", {"salary_component": component_name, "amount": amount})
+
+
+_NIC_RE = re.compile(r"^(\d{9}[VX]|\d{12})$")
+
+
+def validate_sri_lanka_nic(nic: str | None) -> str:
+	"""Validate Sri Lanka NIC (old 9 digits + V/X or new 12 digits)."""
+	cleaned = (nic or "").strip().upper()
+	if not cleaned:
+		return ""
+	if not _NIC_RE.match(cleaned):
+		frappe.throw(
+			_(
+				"Invalid Sri Lanka NIC Number '{0}'. "
+				"Must be 9 digits followed by V or X (e.g. 901234567V) or 12 digits (e.g. 199012345678)."
+			).format(cleaned)
+		)
+	return cleaned
+
+
+def validate_employee_sri_lanka_fields(doc, method=None):
+	"""Validate Sri Lanka NIC, Bank Account Number, and SLIPS codes on Employee."""
+	if getattr(doc, "company", None) and get_region(doc.company) != COUNTRY_NAME:
+		return
+	if doc.get("nic_number"):
+		doc.nic_number = validate_sri_lanka_nic(doc.nic_number)
+	if doc.get("bank_ac_no") or doc.get("sri_lanka_bank_code") or doc.get("sri_lanka_branch_code"):
+		from erpnext_sri_lanka.sri_lanka.bank_payment import (
+			validate_sri_lanka_bank_account_no,
+			validate_sri_lanka_bank_code,
+			validate_sri_lanka_branch_code,
+		)
+
+		if doc.get("bank_ac_no"):
+			doc.bank_ac_no = validate_sri_lanka_bank_account_no(doc.bank_ac_no)
+		if doc.get("sri_lanka_bank_code"):
+			doc.sri_lanka_bank_code = validate_sri_lanka_bank_code(doc.sri_lanka_bank_code)
+		if doc.get("sri_lanka_branch_code"):
+			doc.sri_lanka_branch_code = validate_sri_lanka_branch_code(doc.sri_lanka_branch_code)
 
 
 def get_missing_statutory_id_message(records: list[dict], require_epf: bool = True) -> str | None:
