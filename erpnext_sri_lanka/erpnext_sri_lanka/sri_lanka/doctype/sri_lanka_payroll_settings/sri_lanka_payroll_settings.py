@@ -54,6 +54,10 @@ class SriLankaPayrollSettings(Document):
 
 		for _period, group_slabs in grouped.items():
 			slabs = sorted(group_slabs, key=lambda s: flt(s.from_amount))
+			if slabs and flt(slabs[0].from_amount) != 0:
+				frappe.throw(
+					_("Row #{0}: The first APIT slab must start at From Amount 0.").format(slabs[0].idx)
+				)
 			for idx, slab in enumerate(slabs):
 				if flt(slab.from_amount) < 0:
 					frappe.throw(_("Row #{0}: From Amount cannot be negative.").format(slab.idx))
@@ -66,6 +70,12 @@ class SriLankaPayrollSettings(Document):
 				if idx > 0 and flt(slabs[idx - 1].to_amount) > flt(slab.from_amount):
 					frappe.throw(
 						_("Row #{0}: From Amount ({1}) overlaps with the previous slab's To Amount ({2}).").format(
+							slab.idx, flt(slab.from_amount), flt(slabs[idx - 1].to_amount)
+						)
+					)
+				if idx > 0 and flt(slabs[idx - 1].to_amount) < flt(slab.from_amount):
+					frappe.throw(
+						_("Row #{0}: From Amount ({1}) leaves a gap after the previous slab's To Amount ({2}).").format(
 							slab.idx, flt(slab.from_amount), flt(slabs[idx - 1].to_amount)
 						)
 					)

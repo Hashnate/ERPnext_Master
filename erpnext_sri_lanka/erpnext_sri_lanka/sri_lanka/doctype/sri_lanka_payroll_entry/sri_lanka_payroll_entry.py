@@ -9,6 +9,8 @@ from frappe.utils import flt, getdate
 from erpnext import get_region
 from erpnext_sri_lanka.sri_lanka.constants import COUNTRY_NAME, DEFAULT_CURRENCY
 from erpnext_sri_lanka.sri_lanka.payroll import (
+	_get_period_factor,
+	_get_prior_ytd_lump_sum_and_tax,
 	build_payroll_journal_accounts,
 	calculate_payroll_row,
 	get_payroll_settings,
@@ -23,6 +25,15 @@ class SriLankaPayrollEntry(Document):
 		self.validate_employees()
 		self.calculate_all_rows()
 		self.validate_accounting_accounts()
+
+	def before_submit(self):
+		for row in self.get("employees") or []:
+			if flt(row.basic_salary) <= 0:
+				frappe.throw(
+					_("Row #{0}: Monthly Basic Salary must be greater than 0 for {1} before submitting.").format(
+						row.idx, row.employee_name or row.employee
+					)
+				)
 
 	def on_submit(self):
 		if self.post_journal_entry:
@@ -66,6 +77,41 @@ class SriLankaPayrollEntry(Document):
 				if flt(row.get(fieldname)) < 0:
 					frappe.throw(_("Row #{0}: {1} cannot be negative.").format(row.idx, _(label)))
 
+		self._validate_overlapping_submitted_entries(seen)
+
+	def _validate_overlapping_submitted_entries(self, employee_ids: set[str]):
+		if not employee_ids or not self.company or not self.from_date or not self.to_date:
+			return
+		overlapping_entries = frappe.get_all(
+			"Sri Lanka Payroll Entry",
+			filters={
+				"company": self.company,
+				"docstatus": 1,
+				"name": ["!=", self.name or ""],
+				"from_date": ["<=", self.to_date],
+				"to_date": [">=", self.from_date],
+			},
+			pluck="name",
+		)
+		if not overlapping_entries:
+			return
+		paid = frappe.get_all(
+			"Sri Lanka Payroll Employee",
+			filters={
+				"parent": ["in", overlapping_entries],
+				"parenttype": "Sri Lanka Payroll Entry",
+				"employee": ["in", list(employee_ids)],
+			},
+			fields=["employee", "parent"],
+		)
+		if paid:
+			dup = paid[0]
+			frappe.throw(
+				_("Employee {0} is already included in submitted payroll entry {1} for an overlapping period.").format(
+					frappe.bold(dup.employee), frappe.bold(dup.parent)
+				)
+			)
+
 	def calculate_all_rows(self):
 		settings = get_payroll_settings(self.company)
 		totals = {
@@ -80,8 +126,23 @@ class SriLankaPayrollEntry(Document):
 			"total_net_pay": 0.0,
 		}
 
+		period_factor = _get_period_factor(start_date=self.from_date, end_date=self.to_date)
+		as_on_date = self.posting_date or self.to_date or self.from_date
 		for row in self.get("employees") or []:
-			computed = calculate_payroll_row(row, settings=settings)
+			prior_lump, prior_lump_tax = (
+				_get_prior_ytd_lump_sum_and_tax(
+					self.company, row.employee, as_on_date=as_on_date, exclude_parent=self.name
+				)
+				if flt(row.get("lump_sum_bonus")) > 0
+				else (0.0, 0.0)
+			)
+			computed = calculate_payroll_row(
+				row,
+				settings=settings,
+				period_factor=period_factor,
+				prior_ytd_lump_sum=prior_lump,
+				prior_ytd_lump_sum_tax=prior_lump_tax,
+			)
 			if computed["total_deduction"] > computed["gross_pay"]:
 				frappe.throw(
 					_("Row #{0}: Total deductions ({1}) cannot exceed Gross Pay ({2}) for {3}.").format(
@@ -130,6 +191,8 @@ class SriLankaPayrollEntry(Document):
 			required.append(("etf_payable_account", "ETF Payable Account"))
 		if flt(self.total_apit) > 0:
 			required.append(("apit_payable_account", "APIT / PAYE Payable Account"))
+		if flt(self.total_other_deductions) > 0:
+			required.append(("other_deductions_account", "Other Deductions Account"))
 
 		for fieldname, label in required:
 			if not self.get(fieldname):
@@ -195,6 +258,7 @@ class SriLankaPayrollEntry(Document):
 
 		existing = {row.employee for row in (self.get("employees") or []) if row.employee}
 		added = 0
+		missing_basic: list[str] = []
 		for emp in employees:
 			if emp.name in existing:
 				continue
@@ -202,7 +266,9 @@ class SriLankaPayrollEntry(Document):
 			bank_code = emp.sri_lanka_bank_code or (
 				frappe.db.get_value("Bank", emp.bank_name, "sri_lanka_bank_code") if emp.bank_name else ""
 			)
-			basic = flt(emp.sri_lanka_basic_salary) or flt(emp.ctc)
+			basic = flt(emp.sri_lanka_basic_salary)
+			if basic <= 0:
+				missing_basic.append(f"{emp.name} ({emp.employee_name})" if emp.employee_name else emp.name)
 			self.append(
 				"employees",
 				{
@@ -225,6 +291,14 @@ class SriLankaPayrollEntry(Document):
 			added += 1
 
 		self.calculate_all_rows()
+		if missing_basic and hasattr(frappe, "msgprint"):
+			frappe.msgprint(
+				_("Monthly Basic Salary (Sri Lanka Payroll) is not set for: {0}. Please set it before submitting.").format(
+					", ".join(missing_basic)
+				),
+				indicator="orange",
+				title=_("Missing Basic Salary"),
+			)
 		return added
 
 	@frappe.whitelist()

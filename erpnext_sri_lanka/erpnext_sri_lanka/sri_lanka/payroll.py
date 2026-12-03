@@ -144,6 +144,88 @@ def calculate_apit(
 	return flt(tax, precision)
 
 
+def _get_period_factor(start_date=None, end_date=None, payroll_frequency: str | None = None) -> float:
+	"""Return the fraction of a standard month represented by a payroll period."""
+	freq_factors = {
+		"Monthly": 1.0,
+		"Weekly": 12.0 / 52.0,
+		"Fortnightly": 12.0 / 26.0,
+		"Bimonthly": 0.5,
+		"Quarterly": 3.0,
+		"Half-yearly": 6.0,
+		"Yearly": 12.0,
+	}
+	if payroll_frequency in freq_factors:
+		return freq_factors[payroll_frequency]
+
+	if start_date and end_date:
+		s_date = getdate(start_date)
+		e_date = getdate(end_date)
+		days = (e_date - s_date).days + 1
+		if days <= 0:
+			return 1.0
+		# Full calendar month check (e.g. 28-31 days starting on day 1, or 28-31 days)
+		if 28 <= days <= 31:
+			return 1.0
+		return (days * 12.0) / 365.0
+
+	return 1.0
+
+
+def _get_sri_lanka_tax_year_bounds(as_on_date) -> tuple:
+	"""Return (tax_year_start, as_on_date) for Sri Lanka's April 1 - March 31 tax year."""
+	d = getdate(as_on_date)
+	start_year = d.year if d.month >= 4 else d.year - 1
+	return getdate(f"{start_year}-04-01"), d
+
+
+def _get_prior_ytd_lump_sum_and_tax(
+	company: str | None,
+	employee: str | None,
+	as_on_date=None,
+	exclude_parent: str | None = None,
+) -> tuple[float, float]:
+	"""Fetch cumulative prior lump-sum bonuses and APIT deducted on them in the current tax year."""
+	if not company or not employee or not as_on_date:
+		return 0.0, 0.0
+
+	tax_year_start, ref_date = _get_sri_lanka_tax_year_bounds(as_on_date)
+	prior_lump = 0.0
+	prior_lump_tax = 0.0
+
+	if frappe.db.exists("DocType", "Sri Lanka Payroll Entry"):
+		entries = frappe.get_all(
+			"Sri Lanka Payroll Entry",
+			filters={
+				"company": company,
+				"docstatus": 1,
+				"posting_date": ["between", [tax_year_start, ref_date]],
+				"name": ["!=", exclude_parent or ""],
+			},
+			pluck="name",
+		)
+		if entries:
+			rows = frappe.get_all(
+				"Sri Lanka Payroll Employee",
+				filters={
+					"parent": ["in", entries],
+					"parenttype": "Sri Lanka Payroll Entry",
+					"employee": employee,
+					"lump_sum_bonus": [">", 0],
+				},
+				fields=["basic_salary", "epf_liable_allowances", "non_epf_allowances", "lump_sum_bonus", "apit_tax"],
+			)
+			settings = get_payroll_settings(company)
+			slabs, _ = _extract_apit_settings(settings, as_on_date=as_on_date)
+			for r in rows:
+				prior_lump += flt(r.lump_sum_bonus)
+				reg = flt(r.basic_salary) + flt(r.epf_liable_allowances) + flt(r.non_epf_allowances)
+				reg_tax = calculate_apit(reg, tax_slabs=slabs) if reg > 0 else 0.0
+				prior_lump_tax += max(flt(r.apit_tax) - reg_tax, 0.0)
+
+	return flt(prior_lump, 2), flt(prior_lump_tax, 2)
+
+
 def calculate_apit_with_lump_sum(
 	regular_monthly_income: float,
 	lump_sum_amount: float = 0.0,
@@ -151,8 +233,15 @@ def calculate_apit_with_lump_sum(
 	is_non_resident: bool = False,
 	non_resident_rate: float = DEFAULT_NON_RESIDENT_APIT_RATE,
 	precision: int = 2,
+	prior_ytd_lump_sum: float = 0.0,
+	prior_ytd_lump_sum_tax: float = 0.0,
+	period_factor: float = 1.0,
 ) -> APITBreakdown:
-	"""Calculate monthly APIT including bonus/lump-sum apportionment across a 12-month year."""
+	"""Calculate APIT including cumulative YTD bonus/lump-sum apportionment and period scaling."""
+	factor = flt(period_factor) or 1.0
+	if factor <= 0:
+		factor = 1.0
+
 	regular_income = max(flt(regular_monthly_income), 0.0)
 	lump_sum = max(flt(lump_sum_amount), 0.0)
 	total_income = flt(regular_income + lump_sum, precision)
@@ -166,13 +255,23 @@ def calculate_apit_with_lump_sum(
 			effective_rate=0.0,
 		)
 
-	regular_tax = calculate_apit(
-		regular_income,
-		tax_slabs=tax_slabs,
-		is_non_resident=is_non_resident,
-		non_resident_rate=non_resident_rate,
-		precision=precision,
-	)
+	if is_non_resident:
+		regular_tax = calculate_apit(
+			regular_income,
+			tax_slabs=tax_slabs,
+			is_non_resident=True,
+			non_resident_rate=non_resident_rate,
+			precision=precision,
+		)
+	else:
+		monthly_regular = regular_income / factor if factor != 1.0 else regular_income
+		monthly_regular_tax = calculate_apit(
+			monthly_regular,
+			tax_slabs=tax_slabs,
+			is_non_resident=False,
+			precision=6,
+		)
+		regular_tax = flt(monthly_regular_tax * factor, precision)
 
 	if lump_sum <= 0:
 		total_tax = regular_tax
@@ -181,13 +280,18 @@ def calculate_apit_with_lump_sum(
 		lump_sum_tax = flt(lump_sum * flt(non_resident_rate) / 100.0, precision)
 		total_tax = flt(regular_tax + lump_sum_tax, precision)
 	else:
-		# Annualized IRD method: spread lump sum over 12 months on top of regular annual remuneration
-		monthly_equivalent = regular_income + (lump_sum / 12.0)
+		# Cumulative annualized IRD method across the tax year
+		monthly_regular = regular_income / factor if factor != 1.0 else regular_income
+		ytd_lump_sum = max(flt(prior_ytd_lump_sum), 0.0) + lump_sum
+		monthly_equivalent = monthly_regular + (ytd_lump_sum / 12.0)
 		annual_tax_with_bonus = (
 			calculate_apit(monthly_equivalent, tax_slabs=tax_slabs, precision=6) * 12.0
 		)
-		annual_tax_regular = calculate_apit(regular_income, tax_slabs=tax_slabs, precision=6) * 12.0
-		lump_sum_tax = flt(max(annual_tax_with_bonus - annual_tax_regular, 0.0), precision)
+		annual_tax_regular = calculate_apit(monthly_regular, tax_slabs=tax_slabs, precision=6) * 12.0
+		cumulative_lump_sum_tax = max(annual_tax_with_bonus - annual_tax_regular, 0.0)
+		lump_sum_tax = flt(
+			max(cumulative_lump_sum_tax - max(flt(prior_ytd_lump_sum_tax), 0.0), 0.0), precision
+		)
 		total_tax = flt(regular_tax + lump_sum_tax, precision)
 
 	effective_rate = flt((total_tax / total_income) * 100.0, 2) if total_income else 0.0
@@ -269,13 +373,26 @@ def apply_sri_lanka_payroll_deductions(doc, method=None):
 		lump_sum = _get_lump_sum_earnings(doc)
 		regular_taxable = max(flt(doc.get("gross_pay")) - lump_sum, 0.0)
 		as_on_date = doc.get("posting_date") or doc.get("end_date") or doc.get("start_date")
+		period_factor = _get_period_factor(
+			start_date=doc.get("start_date"),
+			end_date=doc.get("end_date"),
+			payroll_frequency=doc.get("payroll_frequency"),
+		)
 		slabs, non_res_rate = _extract_apit_settings(settings, as_on_date=as_on_date)
+		prior_lump, prior_lump_tax = (
+			_get_prior_ytd_lump_sum_and_tax(doc.company, doc.get("employee"), as_on_date=as_on_date, exclude_parent=doc.get("name"))
+			if lump_sum > 0
+			else (0.0, 0.0)
+		)
 		apit = calculate_apit_with_lump_sum(
 			regular_monthly_income=regular_taxable,
 			lump_sum_amount=lump_sum,
 			tax_slabs=slabs,
 			is_non_resident=is_non_resident,
 			non_resident_rate=non_res_rate,
+			prior_ytd_lump_sum=prior_lump,
+			prior_ytd_lump_sum_tax=prior_lump_tax,
+			period_factor=period_factor,
 		)
 		doc.apit_tax_amount = apit.total_tax
 		_upsert_deduction_row(doc, settings.apit_component, apit.total_tax)
@@ -305,7 +422,12 @@ def _recalculate_salary_slip_totals(doc):
 		2,
 	)
 	gross_pay = flt(doc.get("gross_pay"), 2)
-	net_pay = flt(gross_pay - total_deduction, 2)
+	total_loan_repayment = flt(doc.get("total_loan_repayment"), 2)
+	net_pay = flt(gross_pay - total_deduction - total_loan_repayment, 2)
+	if net_pay < 0:
+		frappe.throw(
+			_("Net Pay ({0}) cannot be negative after deductions and loan repayment.").format(net_pay)
+		)
 	exchange_rate = flt(doc.get("exchange_rate")) or 1.0
 	rounded_disabled = bool(
 		doc.is_rounded_total_disabled()
@@ -367,7 +489,14 @@ def _extract_apit_settings(settings, as_on_date=None) -> tuple[list[dict] | None
 	return (slabs or None), non_res_rate
 
 
-def calculate_payroll_row(row, settings=None, precision: int = 2) -> dict:
+def calculate_payroll_row(
+	row,
+	settings=None,
+	precision: int = 2,
+	period_factor: float = 1.0,
+	prior_ytd_lump_sum: float = 0.0,
+	prior_ytd_lump_sum_tax: float = 0.0,
+) -> dict:
 	"""Calculate EPF, ETF, APIT/PAYE, and Net Pay for a Sri Lanka Payroll Employee row."""
 	basic = max(flt(row.get("basic_salary")), 0.0)
 	epf_allowances = max(flt(row.get("epf_liable_allowances")), 0.0)
@@ -398,6 +527,9 @@ def calculate_payroll_row(row, settings=None, precision: int = 2) -> dict:
 		is_non_resident=bool(row.get("is_non_resident_for_apit")),
 		non_resident_rate=non_res_rate,
 		precision=precision,
+		prior_ytd_lump_sum=prior_ytd_lump_sum,
+		prior_ytd_lump_sum_tax=prior_ytd_lump_sum_tax,
+		period_factor=period_factor,
 	)
 
 	total_deduction = flt(epf_etf.epf_employee + apit.total_tax + other_deductions, precision)
@@ -528,7 +660,7 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 
 	if _has_hrms_salary_slip():
 		has_column = getattr(frappe.db, "has_column", None)
-		slip_fields = ["employee", "employee_name", "gross_pay"]
+		slip_fields = ["name", "employee", "employee_name", "gross_pay"]
 		for optional_col in (
 			"epf_liable_earnings",
 			"epf_employer_contribution",
@@ -548,6 +680,7 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 			fields=slip_fields,
 			order_by="employee asc",
 		)
+		epf_component = getattr(settings, "epf_employee_component", None) if settings else None
 		for slip in slips:
 			emp = frappe.db.get_value(
 				"Employee",
@@ -563,11 +696,24 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 				epf_employer_rate=er_rate,
 				etf_employer_rate=etf_rate,
 			)
+			stored_epf_emp = None
+			if epf_component and slip.get("name"):
+				stored_epf_emp = frappe.db.get_value(
+					"Salary Detail",
+					{
+						"parent": slip.name,
+						"parenttype": "Salary Slip",
+						"parentfield": "deductions",
+						"salary_component": epf_component,
+					},
+					"amount",
+				)
+			epf_employee_amt = flt(stored_epf_emp, 2) if stored_epf_emp is not None else epf_etf.epf_employee
 			stored_epf_er = slip.get("epf_employer_contribution")
 			stored_etf_er = slip.get("etf_employer_contribution")
 			epf_employer_amt = flt(stored_epf_er, 2) if stored_epf_er is not None else epf_etf.epf_employer
 			etf_employer_amt = flt(stored_etf_er, 2) if stored_etf_er is not None else epf_etf.etf_employer
-			epf_total_amt = flt(epf_etf.epf_employee + epf_employer_amt, 2)
+			epf_total_amt = flt(epf_employee_amt + epf_employer_amt, 2)
 			is_non_res = bool(emp.get("is_non_resident_for_apit"))
 			raw_apit = slip.get("apit_tax_amount")
 			apit_amt = flt(raw_apit)
@@ -587,7 +733,7 @@ def get_sri_lanka_payroll_records(filters: frappe._dict) -> list[dict]:
 					"is_non_resident": int(is_non_res),
 					"gross_pay": flt(slip.gross_pay, 2),
 					"liable_earnings": epf_etf.liable_earnings,
-					"epf_employee": epf_etf.epf_employee,
+					"epf_employee": epf_employee_amt,
 					"epf_employer": epf_employer_amt,
 					"epf_total": epf_total_amt,
 					"etf_employer": etf_employer_amt,
