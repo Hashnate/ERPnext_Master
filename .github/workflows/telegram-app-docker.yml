@@ -149,6 +149,15 @@ jobs:
           curl -sf -b /tmp/ci_cookies.txt "http://127.0.0.1:8080/api/method/telegram_approvals_alerts.api.mock_testing.get_mock_telegram_logs?limit=5"
           rm -f /tmp/ci_cookies.txt
 
+      - name: Dump Compose Logs on Failure
+        if: failure()
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          if [ -f .env ]; then
+            docker compose ps -a
+            docker compose logs --tail=80 configurator create-site backend frontend mariadb || true
+          fi
+
       - name: Tear Down Verification Stack
         if: always()
         working-directory: ./telegram_approvals_alerts

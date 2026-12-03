@@ -194,6 +194,9 @@ services:
     <<: *custom_image
     restart: unless-stopped
     command: ["node", "/home/frappe/frappe-bench/apps/frappe/socketio.js"]
+    environment:
+      FRAPPE_REDIS_CACHE: redis://redis-cache:6379
+      FRAPPE_REDIS_QUEUE: redis://redis-queue:6379
     depends_on:
       create-site:
         condition: service_completed_successfully
@@ -207,6 +210,8 @@ services:
     command: ["bench", "worker", "--queue", "short,default"]
     environment:
       <<: *telegram_env
+      FRAPPE_REDIS_CACHE: redis://redis-cache:6379
+      FRAPPE_REDIS_QUEUE: redis://redis-queue:6379
     depends_on:
       create-site:
         condition: service_completed_successfully
@@ -220,6 +225,8 @@ services:
     command: ["bench", "worker", "--queue", "long,default,short"]
     environment:
       <<: *telegram_env
+      FRAPPE_REDIS_CACHE: redis://redis-cache:6379
+      FRAPPE_REDIS_QUEUE: redis://redis-queue:6379
     depends_on:
       create-site:
         condition: service_completed_successfully

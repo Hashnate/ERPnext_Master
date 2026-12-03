@@ -35,13 +35,14 @@ done
 if [ ! -f "${BENCH_DIR}/sites/${SITE_NAME}/site_config.json" ]; then
     echo "[1/4] Creating new ERPNext site '${SITE_NAME}' with erpnext, hrms, telegram_approvals_alerts..."
     bench new-site "${SITE_NAME}" \
-        --no-mariadb-socket \
         --mariadb-user-host-login-scope='%' \
-        --mariadb-root-password="${MYSQL_ROOT_PASSWORD}" \
+        --db-root-username=root \
+        --db-root-password="${MYSQL_ROOT_PASSWORD}" \
         --admin-password="${ADMIN_PASSWORD}" \
         --install-app erpnext \
         --install-app hrms \
-        --install-app telegram_approvals_alerts
+        --install-app telegram_approvals_alerts \
+        --set-default
 else
     echo "[1/4] Existing site '${SITE_NAME}' detected; verifying app installation..."
     if ! bench --site "${SITE_NAME}" list-apps | grep -qx "hrms"; then

@@ -122,6 +122,9 @@ def main() -> None:
             except Exception as mail_err:
                 print(f"[bootstrap] Skipping Mailpit Email Account setup: {mail_err}", file=sys.stderr)
 
+        # Commit core Telegram & Mailpit settings before optional demo master data
+        frappe.db.commit()
+
         # 4. Seed minimal ERPNext Company & Master Data if no Company exists yet
         if _is_truthy(os.environ.get("SEED_DEMO_DATA", "1")) and not frappe.db.count("Company"):
             try:
@@ -219,10 +222,11 @@ def main() -> None:
                         }
                     )
                     emp.insert(ignore_permissions=True)
+                frappe.db.commit()
             except Exception as seed_err:
+                frappe.db.rollback()
                 print(f"[bootstrap] Non-fatal demo seed note: {seed_err}", file=sys.stderr)
 
-        frappe.db.commit()
         print("[bootstrap] Telegram Settings, User Mapping, and tester environment ready.")
     finally:
         frappe.destroy()
