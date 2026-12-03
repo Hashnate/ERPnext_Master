@@ -1,60 +1,78 @@
 # ==============================================================================
 # ERPNext v15 + HRMS v15 + telegram_approvals_alerts Custom Docker Image
-# Built on the official frappe/erpnext:v15 runtime without modifying core files.
+# Official two-stage frappe_docker build (frappe/build:v15 -> frappe/base:v15).
+# Core ERPNext & Frappe files remain 100% unmodified.
 # ==============================================================================
 
-FROM frappe/erpnext:v15
+FROM frappe/build:v15 AS builder
+
+USER frappe
+
+# Define ERPNext v15 + HRMS v15 bundle manifest
+RUN cat << 'EOF' > /tmp/apps.json
+[
+  {
+    "url": "https://github.com/frappe/erpnext",
+    "branch": "version-15"
+  },
+  {
+    "url": "https://github.com/frappe/hrms",
+    "branch": "version-15"
+  }
+]
+EOF
+
+# Initialize Frappe Bench with ERPNext v15 + HRMS v15 and build frontend assets
+RUN bench init \
+    --apps_path=/tmp/apps.json \
+    --frappe-branch=version-15 \
+    --frappe-path=https://github.com/frappe/frappe \
+    --no-procfile \
+    --no-backups \
+    --skip-redis-config-generation \
+    --verbose \
+    /home/frappe/frappe-bench
+
+# Copy custom app source and install into bench virtualenv (plus pytest for in-container verification)
+COPY --chown=frappe:0 . /home/frappe/frappe-bench/apps/telegram_approvals_alerts
+
+RUN cd /home/frappe/frappe-bench && \
+    /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir \
+      -e /home/frappe/frappe-bench/apps/telegram_approvals_alerts \
+      pytest && \
+    ls -1 apps > sites/apps.txt && \
+    echo "{}" > sites/common_site_config.json && \
+    cp -r sites/assets assets && \
+    rm -rf sites/assets && \
+    mkdir -p sites/mock_telegram_logs && \
+    find apps -mindepth 1 -path "*/.git" | xargs rm -rf && \
+    chmod -R g=u /home/frappe/frappe-bench
+
+# ==============================================================================
+# Runtime Stage
+# ==============================================================================
+FROM frappe/base:v15 AS runtime
 
 LABEL maintainer="Telegram Approvals Team"
 LABEL description="ERPNext v15 + HRMS v15 + telegram_approvals_alerts Custom App"
 LABEL app="telegram_approvals_alerts"
 
-USER root
-
-# Ensure git, curl, Node.js, npm, and yarn are available for HRMS & app installation
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git \
-    curl \
-    ca-certificates \
-    gnupg \
-    && if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then \
-        curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && \
-        apt-get install -y --no-install-recommends nodejs; \
-    fi \
-    && (command -v yarn >/dev/null 2>&1 || npm install -g yarn) \
-    && rm -rf /var/lib/apt/lists/*
-
 USER frappe
 WORKDIR /home/frappe/frappe-bench
 
-# Install Frappe HRMS (version-15) so Leave Application and Expense Claim DocTypes exist
-RUN bench get-app --branch version-15 --skip-assets https://github.com/frappe/hrms.git
+COPY --from=builder --chown=frappe:0 /home/frappe/frappe-bench /home/frappe/frappe-bench
 
-# Copy the custom app source into frappe-bench/apps/telegram_approvals_alerts
-COPY --chown=frappe:frappe . /home/frappe/frappe-bench/apps/telegram_approvals_alerts
-
-# Install custom app in editable mode + pytest into the bench virtualenv
-RUN /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir \
-    -e /home/frappe/frappe-bench/apps/telegram_approvals_alerts \
-    pytest
-
-# Register apps in sites/apps.txt, build HRMS Desk assets, and clean node_modules cache
-RUN grep -qxF "hrms" /home/frappe/frappe-bench/sites/apps.txt || \
-    echo "hrms" >> /home/frappe/frappe-bench/sites/apps.txt && \
-    grep -qxF "telegram_approvals_alerts" /home/frappe/frappe-bench/sites/apps.txt || \
-    echo "telegram_approvals_alerts" >> /home/frappe/frappe-bench/sites/apps.txt && \
-    cd /home/frappe/frappe-bench/apps/hrms && \
-    yarn install --frozen-lockfile && \
-    cd /home/frappe/frappe-bench && \
-    bench build --app hrms && \
-    rm -rf /home/frappe/frappe-bench/apps/hrms/node_modules /home/frappe/.cache/yarn && \
-    mkdir -p /home/frappe/frappe-bench/sites/mock_telegram_logs
-
-# Install site initialization and tester demo-seed scripts
 USER root
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY --chmod=755 docker/start.sh /usr/local/bin/start.sh
 COPY --chmod=755 docker/setup-site.sh /usr/local/bin/setup-telegram-site.sh
 COPY --chmod=644 docker/bootstrap_tester_data.py /usr/local/bin/bootstrap_tester_data.py
 USER frappe
+
+VOLUME [ \
+  "/home/frappe/frappe-bench/sites", \
+  "/home/frappe/frappe-bench/logs" \
+]
 
 # Default Mock Telegram Mode enabled for safe testing (override via .env / compose)
 ENV TELEGRAM_MOCK_MODE=1 \
@@ -62,3 +80,6 @@ ENV TELEGRAM_MOCK_MODE=1 \
     TELEGRAM_MOCK_LOG_DIR=/home/frappe/frappe-bench/sites/mock_telegram_logs
 
 EXPOSE 8000
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+CMD ["start.sh"]

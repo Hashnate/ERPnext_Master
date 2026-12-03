@@ -152,7 +152,10 @@ jobs:
       - name: Tear Down Verification Stack
         if: always()
         working-directory: ./telegram_approvals_alerts
-        run: docker compose down -v
+        run: |
+          if [ -f .env ]; then
+            docker compose down -v
+          fi
 
       - name: Log in & Push Image to GitHub Container Registry (ghcr.io)
         if: github.event_name != 'pull_request'

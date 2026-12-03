@@ -93,8 +93,9 @@ services:
   configurator:
     <<: *custom_image
     restart: "no"
-    entrypoint: ["bash", "-c"]
     command:
+      - bash
+      - -c
       - >
         ls -1 apps > sites/apps.txt;
         bench set-config -g db_host mariadb;
@@ -121,7 +122,7 @@ services:
   create-site:
     <<: *custom_image
     restart: "no"
-    entrypoint: ["/usr/local/bin/setup-telegram-site.sh"]
+    command: ["/usr/local/bin/setup-telegram-site.sh"]
     environment:
       <<: *telegram_env
       SITE_NAME: ${SITE_NAME:-frontend}
