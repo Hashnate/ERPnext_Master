@@ -132,26 +132,12 @@ def main() -> None:
         # 3. Configure Mailpit as default outgoing Email Account for safe Docker email testing
         if mock_enabled and not frappe.db.exists("Email Account", {"default_outgoing": 1}):
             try:
-                if not frappe.db.exists("Email Domain", "example.local"):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Email Domain",
-                            "domain_name": "example.local",
-                            "email_server": "mailpit",
-                            "smtp_server": "mailpit",
-                            "smtp_port": 1025,
-                            "use_imap": 0,
-                            "use_ssl": 0,
-                            "use_tls": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-
                 frappe.get_doc(
                     {
                         "doctype": "Email Account",
                         "email_account_name": "Docker Mailpit Outgoing",
                         "email_id": "erp-alerts@example.local",
-                        "domain": "example.local",
+                        "enable_incoming": 0,
                         "enable_outgoing": 1,
                         "default_outgoing": 1,
                         "always_use_account_email_id_as_sender": 1,
@@ -222,23 +208,43 @@ def main() -> None:
                 frappe.db.set_single_value("Global Defaults", "default_currency", "USD")
                 frappe.db.set_single_value("Global Defaults", "current_fiscal_year", fy_name)
 
-                # Supplier & Item for Purchase Orders
+                # Supplier & Item for Purchase Orders (use non-group leaf classifications)
                 if not frappe.db.exists("Supplier Group", "All Supplier Groups"):
                     frappe.get_doc(
                         {"doctype": "Supplier Group", "supplier_group_name": "All Supplier Groups", "is_group": 1}
+                    ).insert(ignore_permissions=True)
+                supplier_group_leaf = "Raw Material"
+                if not frappe.db.exists("Supplier Group", supplier_group_leaf):
+                    frappe.get_doc(
+                        {
+                            "doctype": "Supplier Group",
+                            "supplier_group_name": supplier_group_leaf,
+                            "parent_supplier_group": "All Supplier Groups",
+                            "is_group": 0,
+                        }
                     ).insert(ignore_permissions=True)
                 if not frappe.db.exists("Supplier", "Fresh Harvest Co-op"):
                     frappe.get_doc(
                         {
                             "doctype": "Supplier",
                             "supplier_name": "Fresh Harvest Co-op",
-                            "supplier_group": "All Supplier Groups",
+                            "supplier_group": supplier_group_leaf,
                         }
                     ).insert(ignore_permissions=True)
 
                 if not frappe.db.exists("Item Group", "All Item Groups"):
                     frappe.get_doc(
                         {"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1}
+                    ).insert(ignore_permissions=True)
+                item_group_leaf = "Products"
+                if not frappe.db.exists("Item Group", item_group_leaf):
+                    frappe.get_doc(
+                        {
+                            "doctype": "Item Group",
+                            "item_group_name": item_group_leaf,
+                            "parent_item_group": "All Item Groups",
+                            "is_group": 0,
+                        }
                     ).insert(ignore_permissions=True)
                 if not frappe.db.exists("UOM", "Nos"):
                     frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
@@ -248,7 +254,7 @@ def main() -> None:
                             "doctype": "Item",
                             "item_code": "FERTILIZER-50KG",
                             "item_name": "Organic Fertilizer 50KG",
-                            "item_group": "All Item Groups",
+                            "item_group": item_group_leaf,
                             "stock_uom": "Nos",
                             "is_stock_item": 0,
                         }
@@ -259,17 +265,37 @@ def main() -> None:
                     frappe.get_doc(
                         {"doctype": "Customer Group", "customer_group_name": "All Customer Groups", "is_group": 1}
                     ).insert(ignore_permissions=True)
+                customer_group_leaf = "Commercial"
+                if not frappe.db.exists("Customer Group", customer_group_leaf):
+                    frappe.get_doc(
+                        {
+                            "doctype": "Customer Group",
+                            "customer_group_name": customer_group_leaf,
+                            "parent_customer_group": "All Customer Groups",
+                            "is_group": 0,
+                        }
+                    ).insert(ignore_permissions=True)
                 if not frappe.db.exists("Territory", "All Territories"):
                     frappe.get_doc(
                         {"doctype": "Territory", "territory_name": "All Territories", "is_group": 1}
+                    ).insert(ignore_permissions=True)
+                territory_leaf = "United States"
+                if not frappe.db.exists("Territory", territory_leaf):
+                    frappe.get_doc(
+                        {
+                            "doctype": "Territory",
+                            "territory_name": territory_leaf,
+                            "parent_territory": "All Territories",
+                            "is_group": 0,
+                        }
                     ).insert(ignore_permissions=True)
                 if not frappe.db.exists("Customer", "AgriMart Retailers"):
                     frappe.get_doc(
                         {
                             "doctype": "Customer",
                             "customer_name": "AgriMart Retailers",
-                            "customer_group": "All Customer Groups",
-                            "territory": "All Territories",
+                            "customer_group": customer_group_leaf,
+                            "territory": territory_leaf,
                             "email_id": "billing@agrimart.mock",
                         }
                     ).insert(ignore_permissions=True)

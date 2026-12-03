@@ -171,7 +171,10 @@ _global_mock_frappe = setup_mock_frappe()
 
 
 @pytest.fixture(autouse=True)
-def mock_frappe_env():
+def mock_frappe_env(monkeypatch):
     """Fixture providing clean mock frappe environment for each test."""
+    # Ensure container/host mock env vars do not bleed into real-mode unit tests
+    monkeypatch.delenv("TELEGRAM_MOCK_MODE", raising=False)
+    monkeypatch.delenv("MOCK_TELEGRAM_MODE", raising=False)
     frappe = setup_mock_frappe()
     yield frappe
