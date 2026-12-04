@@ -21,7 +21,7 @@ erpnext.accounts.bank_reconciliation.NumberCardManager = class NumberCardManager
 			},
 			{
 				value: this.cleared_balance,
-				label: __("Closing Balance as per ERP"),
+				label: __("Cleared Balance as per ERP"),
 				datatype: "Currency",
 				currency: this.currency,
 			},

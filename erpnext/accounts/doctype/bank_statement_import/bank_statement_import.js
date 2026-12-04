@@ -249,24 +249,64 @@ frappe.ui.form.on("Bank Statement Import", {
 		});
 	},
 
-	download_template() {
-		let method = "/api/method/frappe.core.doctype.data_import.data_import.download_template";
+	download_template(frm) {
+		const d = new frappe.ui.Dialog({
+			title: __("Download Template"),
+			fields: [
+				{
+					label: __("File Type"),
+					fieldname: "file_type",
+					fieldtype: "Select",
+					reqd: 1,
+					default: "CSV",
+					options: ["CSV", "Excel"],
+				},
+			],
+			primary_action_label: __("Download"),
+			primary_action(values) {
+				const file_type = (values && values.file_type) || "CSV";
+				const method =
+					"/api/method/erpnext.accounts.doctype.bank_statement_import.bank_statement_import.download_template";
+				const form_data = new URLSearchParams();
+				form_data.append("file_type", file_type);
+				if (frm?.doc?.name && !frm.is_new()) {
+					form_data.append("bank_statement_import", frm.doc.name);
+				}
 
-		open_url_post(method, {
-			doctype: "Bank Transaction",
-			export_records: "blank_template",
-			export_fields: {
-				"Bank Transaction": [
-					"date",
-					"deposit",
-					"withdrawal",
-					"description",
-					"reference_number",
-					"bank_account",
-					"currency",
-				],
+				fetch(method, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/x-www-form-urlencoded",
+						"X-Frappe-CSRF-Token": frappe.csrf_token || "",
+					},
+					credentials: "same-origin",
+					body: form_data.toString(),
+				})
+					.then((response) => {
+						if (!response.ok) {
+							throw new Error(__("Failed to download template."));
+						}
+						return response.blob();
+					})
+					.then((blob) => {
+						const ext = file_type === "Excel" ? "xlsx" : "csv";
+						const url = URL.createObjectURL(blob);
+						const a = document.createElement("a");
+						a.href = url;
+						a.download = `Bank_Statement_Template.${ext}`;
+						document.body.appendChild(a);
+						a.click();
+						a.remove();
+						URL.revokeObjectURL(url);
+					})
+					.catch((err) => {
+						frappe.msgprint(err?.message || __("Could not download template."));
+					});
+
+				d.hide();
 			},
 		});
+		d.show();
 	},
 
 	reference_doctype(frm) {

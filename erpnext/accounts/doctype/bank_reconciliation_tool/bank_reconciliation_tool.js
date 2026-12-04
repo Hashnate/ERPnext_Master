@@ -162,6 +162,7 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 		if (!frm.doc.bank_account) {
 			frm.set_value("account_opening_balance", 0);
 			frm.doc.account_currency = "";
+			frm.cleared_balance = undefined;
 			frm.events.clear_reconciliation_tool(frm);
 			frm.events.save_tool_state(frm);
 			return;
@@ -171,7 +172,10 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 			frm.set_value("bank_account", "");
 			return;
 		}
+		frm.cleared_balance = undefined;
+		frm.events.clear_reconciliation_tool(frm);
 		frm.events.save_tool_state(frm);
+		frm.trigger("get_account_opening_balance");
 		frappe.db.get_value("Bank Account", frm.doc.bank_account, "account", (r) => {
 			if (!r || !r.account) {
 				return;
@@ -179,11 +183,31 @@ frappe.ui.form.on("Bank Reconciliation Tool", {
 			frappe.db.get_value("Account", r.account, "account_currency", (acc) => {
 				if (acc) {
 					frm.doc.account_currency = acc.account_currency;
+				}
+				const { from_date, to_date } = frm.events.get_effective_dates(frm);
+				const has_dates = frm.doc.filter_by_reference_date || (from_date && to_date);
+				if (has_dates) {
+					frm.trigger("make_reconciliation_tool");
+				} else {
 					frm.trigger("render_chart");
 				}
 			});
 		});
-		frm.trigger("get_account_opening_balance");
+	},
+
+	bank_statement_closing_balance: function (frm) {
+		if (frm.bank_reconciliation_data_table_manager) {
+			frm.bank_reconciliation_data_table_manager.bank_statement_closing_balance =
+				frm.doc.bank_statement_closing_balance;
+		}
+		if (!frm.doc.company || !frm.doc.bank_account) {
+			return;
+		}
+		if (frm.cleared_balance === undefined) {
+			frm.trigger("get_cleared_balance").then(() => frm.trigger("render_chart"));
+		} else {
+			frm.trigger("render_chart");
+		}
 	},
 
 	bank_statement_from_date: function (frm) {

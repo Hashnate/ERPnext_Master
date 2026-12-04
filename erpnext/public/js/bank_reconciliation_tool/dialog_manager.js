@@ -5,14 +5,17 @@ frappe.provide("erpnext.accounts.bank_reconciliation.voucher_types");
 erpnext.accounts.bank_reconciliation.voucher_types = {
 	"Payment Entry": {
 		create(dialog_manager, values, allow_edit) {
+			const { party_type, party } = dialog_manager.resolve_party
+				? dialog_manager.resolve_party(values)
+				: { party_type: values?.party_type, party: values?.party };
 			return frappe.xcall(
 				"erpnext.accounts.doctype.bank_reconciliation_tool.bank_reconciliation_tool.create_payment_entry_bts",
 				{
 					bank_transaction_name: dialog_manager.bank_transaction.name,
 					reference_number: values.reference_number,
 					reference_date: values.reference_date,
-					party_type: values.party_type,
-					party: values.party,
+					party_type,
+					party,
 					posting_date: values.posting_date,
 					mode_of_payment: values.mode_of_payment,
 					project: values.project,
@@ -96,6 +99,9 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 					r.message.journal_entry = 1;
 					this.set_document_type_options();
 					this.dialog.set_values(r.message);
+					if (r.message.party_type && r.message.party && !this.dialog.get_value?.("party")) {
+						this.dialog.set_value?.("party", r.message.party);
+					}
 					this.copy_data_to_voucher();
 					this.dialog.show();
 				}
@@ -510,7 +516,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 				fieldname: "description",
 				fieldtype: "Small Text",
 				label: "Description",
-				read_only: 1,
+				read_only_depends_on: "eval:doc.action!='Update Bank Transaction'",
 			},
 			{
 				fieldname: "allocated_amount",
@@ -624,6 +630,7 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 				reference_number: values.reference_number,
 				party_type: values.party_type,
 				party: values.party,
+				description: values.description,
 			},
 			callback: (response) => {
 				const alert_string = __("Bank Transaction {0} updated", [this.bank_transaction.name]);
@@ -632,6 +639,23 @@ erpnext.accounts.bank_reconciliation.DialogManager = class DialogManager {
 				this.dialog.hide();
 			},
 		});
+	}
+
+	resolve_party(values) {
+		const dialog_fields = this.dialog?.fields_dict || {};
+		const party_type =
+			values?.party_type ||
+			this.dialog?.get_value?.("party_type") ||
+			dialog_fields.party_type?.get_input_value?.() ||
+			this.bank_transaction?.party_type;
+		const party =
+			values?.party ||
+			this.dialog?.get_value?.("party") ||
+			dialog_fields.party?.get_input_value?.() ||
+			(!values?.party_type || values.party_type === this.bank_transaction?.party_type
+				? this.bank_transaction?.party
+				: undefined);
+		return { party_type, party };
 	}
 
 	edit_in_full_page() {

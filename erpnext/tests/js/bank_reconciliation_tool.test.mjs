@@ -383,4 +383,184 @@ describe("Bank Reconciliation Tool QA fixes", () => {
 		assert.equal(calls.dialogs.length, 1);
 		assert.equal(calls.dialogs[0].shown, true);
 	});
+
+	it("BUG-002 & BUG-004: live-updates cards on closing balance entry and refreshes rows/cards on bank_account switch", async () => {
+		const { frm, handlers, fields, calls, sandbox } = load_tool_env({
+			bank_accounts: {
+				"Bank A": { account: "GL Bank A" },
+				"Bank B": { account: "GL Bank B" },
+			},
+		});
+		const cardRenders = [];
+		sandbox.erpnext.accounts.bank_reconciliation.NumberCardManager = class {
+			constructor(opts) {
+				cardRenders.push(opts);
+				opts.$reconciliation_tool_cards.html(`closing=${opts.bank_statement_closing_balance}`);
+			}
+		};
+
+		handlers.onload(frm);
+		frm.set_value("company", "Hashnate");
+		frm.set_value("bank_account", "Bank A");
+		await Promise.resolve();
+		await Promise.resolve();
+
+		// BUG-002: changing closing balance re-renders cards immediately
+		frm.doc.bank_statement_closing_balance = 15000;
+		handlers.bank_statement_closing_balance(frm);
+		assert.equal(cardRenders.at(-1).bank_statement_closing_balance, 15000);
+		assert.equal(fields.reconciliation_tool_cards.state.html, "closing=15000");
+
+		// BUG-004: switching bank_account clears previous rows and reloads transactions + cleared balance
+		fields.reconciliation_tool_dt.html("old Bank A rows");
+		calls.frappe_calls.length = 0;
+		frm.set_value("bank_account", "Bank B");
+		await Promise.resolve();
+		await Promise.resolve();
+		assert.ok(
+			calls.frappe_calls.some((c) => c.method.endsWith("get_account_balance")),
+			"switching bank account must fetch new cleared balance"
+		);
+		assert.ok(
+			calls.frappe_calls.some((c) => c.method.endsWith("get_bank_transactions")),
+			"switching bank account must refresh transactions"
+		);
+	});
+
+	it("BUG-003: NumberCardManager labels cleared balance card accurately", () => {
+		const numCardSource = fs.readFileSync(
+			path.resolve(__dirname, "../../public/js/bank_reconciliation_tool/number_card.js"),
+			"utf8"
+		);
+		const summaries = [];
+		const ctx = {
+			$: () => ({
+				appendTo() {
+					return this;
+				},
+				css() {
+					return this;
+				},
+				show() {
+					return this;
+				},
+				hide() {
+					return this;
+				},
+			}),
+			erpnext: { accounts: { bank_reconciliation: {} } },
+			__: (t) => t,
+			flt: (v) => Number(v) || 0,
+			frappe: {
+				provide(ns) {
+					let obj = ctx;
+					for (const part of ns.split(".")) {
+						obj[part] = obj[part] || {};
+						obj = obj[part];
+					}
+				},
+				utils: {
+					build_summary_item(opts) {
+						summaries.push(opts);
+						return {
+							appendTo() {},
+							find() {
+								return {
+									text() {},
+									removeClass() {
+										return this;
+									},
+									addClass() {
+										return this;
+									},
+								};
+							},
+						};
+					},
+				},
+			},
+		};
+		vm.createContext(ctx);
+		vm.runInContext(numCardSource, ctx);
+		new ctx.erpnext.accounts.bank_reconciliation.NumberCardManager({
+			$reconciliation_tool_cards: {
+				empty() {},
+				append() {},
+				css() {},
+				show() {},
+			},
+			bank_statement_closing_balance: 15000,
+			cleared_balance: 4000,
+			currency: "LKR",
+		});
+		assert.equal(summaries[1].label, "Cleared Balance as per ERP");
+		assert.equal(summaries[1].value, 4000);
+		assert.equal(summaries[2].value, 11000);
+	});
+
+	it("BUG-001: Bank Statement Import download_template opens dialog and fetches template", async () => {
+		const bsiSource = fs.readFileSync(
+			path.resolve(__dirname, "../../accounts/doctype/bank_statement_import/bank_statement_import.js"),
+			"utf8"
+		);
+		const bsiHandlers = {};
+		const dialogs = [];
+		const fetchCalls = [];
+		const clickedLinks = [];
+		const ctx = {
+			__: (t) => t,
+			URLSearchParams,
+			URL: {
+				createObjectURL: () => "blob:mock",
+				revokeObjectURL() {},
+			},
+			document: {
+				createElement: () => ({
+					click() {
+						clickedLinks.push(this.download);
+					},
+					remove() {},
+				}),
+				body: { appendChild() {} },
+			},
+			fetch: async (url, opts) => {
+				fetchCalls.push({ url, opts });
+				return { ok: true, blob: async () => new Blob(["Date,Deposit\n"]) };
+			},
+			frappe: {
+				csrf_token: "tok-1",
+				ui: {
+					form: {
+						on(dt, h) {
+							bsiHandlers[dt] = h;
+						},
+					},
+					Dialog: class {
+						constructor(opts) {
+							this.opts = opts;
+							dialogs.push(this);
+						}
+						show() {
+							this.shown = true;
+						}
+						hide() {
+							this.shown = false;
+						}
+					},
+				},
+			},
+		};
+		vm.createContext(ctx);
+		vm.runInContext(bsiSource, ctx);
+		bsiHandlers["Bank Statement Import"].download_template({
+			doc: { name: "BSI-001" },
+			is_new: () => false,
+		});
+		assert.equal(dialogs.length, 1);
+		assert.equal(dialogs[0].shown, true);
+		dialogs[0].opts.primary_action({ file_type: "CSV" });
+		await new Promise((r) => setTimeout(r, 10));
+		assert.match(fetchCalls[0].url, /bank_statement_import\.download_template$/);
+		assert.deepEqual(clickedLinks, ["Bank_Statement_Template.csv"]);
+	});
 });

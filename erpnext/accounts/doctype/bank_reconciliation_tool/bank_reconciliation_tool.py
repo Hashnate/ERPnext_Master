@@ -140,13 +140,19 @@ def get_account_opening_balance(bank_account: str, till_date: str | date):
 
 @frappe.whitelist(methods=["POST"])
 def update_bank_transaction(
-	bank_transaction_name: str, reference_number: str, party_type: str | None = None, party: str | None = None
+	bank_transaction_name: str,
+	reference_number: str,
+	party_type: str | None = None,
+	party: str | None = None,
+	description: str | None = None,
 ):
 	# updates bank transaction based on the new parameters provided by the user from Vouchers
 	bank_transaction = frappe.get_doc("Bank Transaction", bank_transaction_name)
 	bank_transaction.reference_number = reference_number
 	bank_transaction.party_type = party_type
 	bank_transaction.party = party
+	if description is not None:
+		bank_transaction.description = description
 	bank_transaction.save()
 	return frappe.db.get_all(
 		"Bank Transaction",
@@ -354,20 +360,25 @@ def create_payment_entry_bts(
 		"Bank Transaction", "write", doc=bank_transaction_name
 	):
 		_refuse()
-	party = require_party_permission(party_type, party)
 
 	bank_transaction = frappe.db.get_values(
 		"Bank Transaction",
 		bank_transaction_name,
-		fieldname=["name", "unallocated_amount", "deposit", "bank_account"],
+		fieldname=["name", "unallocated_amount", "deposit", "bank_account", "party_type", "party"],
 		as_dict=True,
 	)[0]
+
+	if not party and (not party_type or party_type == bank_transaction.party_type):
+		party_type = party_type or bank_transaction.party_type
+		party = bank_transaction.party
+
+	party = require_party_permission(party_type, party)
 
 	payment_type = "Receive" if bank_transaction.deposit > 0.0 else "Pay"
 
 	bank_account = frappe.get_cached_value("Bank Account", bank_transaction.bank_account, "account")
 	company = frappe.get_cached_value("Account", bank_account, "company")
-	party_account = get_party_account(party_type, party, company)
+	party_account = get_party_account(party_type, party, company) if (party_type and party) else None
 
 	amt_in_bank_acc_currency = bank_transaction.unallocated_amount
 
@@ -386,10 +397,14 @@ def create_payment_entry_bts(
 	pe.mode_of_payment = mode_of_payment
 	pe.project = project
 	pe.cost_center = cost_center
-	set_multi_currency_amounts(pe)
+	if pe.paid_from and pe.paid_to:
+		set_multi_currency_amounts(pe)
 
 	if company_bank_account:
 		pe.bank_account = company_bank_account
+
+	if allow_edit and (not party_type or not party):
+		return pe
 
 	pe.validate()
 

@@ -454,4 +454,45 @@ describe("create_voucher", () => {
       /Cannot create Sales Invoice from a Bank Transaction/
     );
   });
+
+  it("BUG-005 & BUG-007: resolves party fallback from dialog/BT and allows editing description on Update Bank Transaction", async () => {
+    const { calls, sandbox, dialog_manager } = load_dialog_manager();
+    sandbox.xcall_result = { doctype: "Payment Entry", name: "PE-1" };
+    dialog_manager.bank_transaction = {
+      ...deposit,
+      party_type: "Customer",
+      party: "QA-BRT-Customer",
+      description: "Old desc",
+    };
+
+    dialog_manager.dialog = { hide() {} };
+    dialog_manager.update_dt_cards = () => {};
+
+    // BUG-005: missing values.party falls back to bank_transaction party
+    await dialog_manager.create_voucher(
+      {
+        document_type: "Payment Entry",
+        party_type: "Customer",
+        party: "",
+      },
+      false
+    );
+    assert.equal(calls.xcall[0].args.party_type, "Customer");
+    assert.equal(calls.xcall[0].args.party, "QA-BRT-Customer");
+
+    // BUG-007: description field is editable only when action == 'Update Bank Transaction' and sent on update
+    const descField = dialog_manager.get_voucher_fields().find((f) => f.fieldname === "description");
+    assert.equal(descField.read_only_depends_on, "eval:doc.action!='Update Bank Transaction'");
+    assert.equal(descField.read_only, undefined);
+
+    dialog_manager.update_transaction({
+      reference_number: "REF-99",
+      party_type: "Customer",
+      party: "QA-BRT-Customer",
+      description: "Updated desc",
+    });
+    const updateCall = calls.call.at(-1);
+    assert.match(updateCall.method, /update_bank_transaction$/);
+    assert.equal(updateCall.args.description, "Updated desc");
+  });
 });

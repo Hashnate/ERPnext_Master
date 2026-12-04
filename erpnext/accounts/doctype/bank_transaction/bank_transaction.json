@@ -111,6 +111,7 @@
    "fieldtype": "Section Break"
   },
   {
+   "allow_on_submit": 1,
    "fieldname": "description",
    "fieldtype": "Small Text",
    "in_list_view": 1,
@@ -196,6 +197,7 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Deposit",
+   "non_negative": 1,
    "oldfieldname": "debit",
    "options": "currency"
   },
@@ -204,6 +206,7 @@
    "fieldtype": "Currency",
    "in_list_view": 1,
    "label": "Withdrawal",
+   "non_negative": 1,
    "oldfieldname": "credit",
    "options": "currency"
   },

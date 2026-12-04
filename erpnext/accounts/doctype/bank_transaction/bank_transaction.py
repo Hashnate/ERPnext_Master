@@ -59,12 +59,24 @@ class BankTransaction(Document):
 		self.db_set("status", "Cancelled")
 
 	def validate(self):
+		self.validate_amounts()
 		self.set_status()
 		self.validate_included_fee()
 		self.validate_duplicate_references()
 		self.validate_currency()
 		if frappe.flags.in_import:
 			self.validate_import_row()
+
+	def validate_amounts(self):
+		"""Reject negative, conflicting, or zero-amount Bank Transactions."""
+		deposit = flt(self.deposit)
+		withdrawal = flt(self.withdrawal)
+		if deposit < 0 or withdrawal < 0:
+			frappe.throw(_("Deposit and Withdrawal amounts cannot be negative."))
+		if deposit > 0 and withdrawal > 0:
+			frappe.throw(_("Only one of Deposit or Withdrawal can be greater than zero."))
+		if deposit == 0 and withdrawal == 0 and not flt(self.included_fee):
+			frappe.throw(_("Either Deposit or Withdrawal must be greater than zero."))
 
 	def validate_import_row(self):
 		"""Reject invalid, conflicting, zero, or duplicate rows during Bank Statement Import."""
@@ -75,10 +87,6 @@ class BankTransaction(Document):
 
 		deposit = flt(self.deposit)
 		withdrawal = flt(self.withdrawal)
-		if deposit < 0 or withdrawal < 0:
-			frappe.throw(_("Deposit and Withdrawal amounts cannot be negative."))
-		if deposit > 0 and withdrawal > 0:
-			frappe.throw(_("Only one of Deposit or Withdrawal can be greater than zero."))
 		if deposit == 0 and withdrawal == 0:
 			frappe.throw(_("Either Deposit or Withdrawal must be greater than zero."))
 
@@ -513,6 +521,15 @@ def get_clearance_details(transaction, payment_entry, bt_allocations, gl_entries
 		gl_entries[gle_account] == bt_allocations.get(gle_account, {}).get("total", 0)
 		for gle_account in gl_entries
 	)
+	if (
+		not should_clear
+		and payment_entry.payment_document == "Journal Entry"
+		and frappe.db.get_value("Journal Entry", payment_entry.payment_entry, "voucher_type")
+		== "Contra Entry"
+	):
+		# Contra Entry JEs touch two bank GL accounts but carry one clearance_date;
+		# clearing the active bank leg should mark the Contra Entry cleared.
+		should_clear = True
 
 	bt_allocation_date = matching_bt_allocaion.get("latest_date", None)
 	clearance_date = transaction_date if not bt_allocation_date else max(transaction_date, bt_allocation_date)

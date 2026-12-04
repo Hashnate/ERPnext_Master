@@ -411,6 +411,47 @@ def download_import_log(data_import_name: str):
 	return bsi.download_import_log()
 
 
+TEMPLATE_HEADERS = [
+	"Date",
+	"Deposit",
+	"Withdrawal",
+	"Description",
+	"Reference Number",
+	"Bank Account",
+	"Currency",
+]
+
+
+@frappe.whitelist()
+def download_template(file_type: str = "CSV", bank_statement_import: str | None = None):
+	"""Download a blank Bank Transaction CSV or Excel template for Bank Statement Import."""
+	if bank_statement_import:
+		doc = frappe.get_doc("Bank Statement Import", bank_statement_import)
+		doc.check_permission("read")
+	else:
+		frappe.has_permission("Bank Statement Import", "read", throw=True)
+
+	normalized_type = cstr(file_type or "CSV").strip().lower()
+
+	if normalized_type in ("excel", "xlsx"):
+		wb = openpyxl.Workbook(write_only=True)
+		ws = wb.create_sheet("Bank Statement Template", 0)
+		ws.append(TEMPLATE_HEADERS)
+		output = io.BytesIO()
+		wb.save(output)
+		frappe.response["filename"] = "Bank_Statement_Template.xlsx"
+		frappe.response["filecontent"] = output.getvalue()
+		frappe.response["type"] = "binary"
+		return
+
+	buf = io.StringIO()
+	writer = csv.writer(buf)
+	writer.writerow(TEMPLATE_HEADERS)
+	frappe.response["filename"] = "Bank_Statement_Template.csv"
+	frappe.response["filecontent"] = buf.getvalue().encode("utf-8")
+	frappe.response["type"] = "binary"
+
+
 def is_mt940_format(content: str) -> bool:
 	"""Check if the content has key MT940 tags"""
 	required_tags = [":20:", ":25:", ":28C:", ":61:"]
