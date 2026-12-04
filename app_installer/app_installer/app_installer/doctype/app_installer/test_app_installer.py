@@ -21,16 +21,19 @@ class TestAppInstaller(FrappeTestCase):
 		self.assertEqual(repo, "https://github.com/sivathees/erpnext_sri_lanka")
 		self.assertEqual(branch, "main")
 
-	def test_rejects_unlisted_repo_org(self):
-		with self.assertRaises(frappe.ValidationError):
-			validate_install_inputs(
-				"evil_app",
-				"https://github.com/otheruser/evil_app",
-				"main",
-			)
+	def test_accepts_any_github_owner(self):
+		app_name, repo, branch = validate_install_inputs(
+			"sl_bank_reconciliation",
+			"https://github.com/JeeshanAakila/sl_bank_reconciliation.git",
+			"main",
+		)
+		self.assertEqual(app_name, "sl_bank_reconciliation")
+		self.assertEqual(repo, "https://github.com/JeeshanAakila/sl_bank_reconciliation.git")
+		self.assertEqual(branch, "main")
 
-	def test_rejects_non_https_or_shell_chars(self):
+	def test_rejects_non_github_or_shell_chars(self):
 		for bad_repo in (
+			"https://gitlab.com/owner/repo",
 			"http://github.com/sivathees/repo",
 			"https://github.com/sivathees/repo;rm -rf /",
 			"file:///tmp/repo",

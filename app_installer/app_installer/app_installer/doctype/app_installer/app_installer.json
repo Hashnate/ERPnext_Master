@@ -25,7 +25,7 @@
    "unique": 1
   },
   {
-   "description": "Allowed prefix: https://github.com/sivathees/<repo>",
+   "description": "GitHub repository URL (e.g. https://github.com/owner/repo.git)",
    "fieldname": "repo_link",
    "fieldtype": "Data",
    "in_list_view": 1,

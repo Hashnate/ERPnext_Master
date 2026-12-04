@@ -11,7 +11,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import get_bench_path
 
-ALLOWED_REPO_RE = re.compile(r"^https://github\.com/sivathees/[A-Za-z0-9_.-]+(?:\.git)?/?$")
+ALLOWED_REPO_RE = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?/?$")
 APP_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 
@@ -34,7 +34,7 @@ def validate_install_inputs(app_name: str, repo_link: str, branch: str) -> tuple
 
 	if not ALLOWED_REPO_RE.match(clean_repo):
 		frappe.throw(
-			_("Repo Link must be a valid https://github.com/sivathees/<repo> URL.")
+			_("Repo Link must be a valid https://github.com/<owner>/<repo> URL.")
 		)
 
 	if not BRANCH_RE.match(clean_branch) or ".." in clean_branch:
