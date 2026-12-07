@@ -148,16 +148,16 @@ jobs:
           docker compose exec -T backend bench --site frontend scheduler status | tee ../qa-artifacts/live/scheduler_status.txt || true
 
           echo "=== Running Baseline Live Stack Verification ==="
-          docker compose exec -T -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
-            /home/frappe/frappe-bench/env/bin/python \
+          docker compose exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python -u \
             /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_stack.py \
-            | tee ../qa-artifacts/live/verify_live_stack.log
+            2>&1 | tee ../qa-artifacts/live/verify_live_stack.log
 
           echo "=== Running Extended Live QA Verification ==="
-          docker compose exec -T -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
-            /home/frappe/frappe-bench/env/bin/python \
+          docker compose exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python -u \
             /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_qa_extended.py \
-            | tee ../qa-artifacts/live/verify_live_qa_extended.log
+            2>&1 | tee ../qa-artifacts/live/verify_live_qa_extended.log
 
           echo "=== Capturing Mailpit, Mock Logs & Screenshots ==="
           curl -sf http://127.0.0.1:8025/api/v1/messages > ../qa-artifacts/live/mailpit_messages.json || true
@@ -180,6 +180,7 @@ jobs:
           if [ -f .env ]; then
             docker compose ps -a > ../qa-artifacts/live/compose_ps_final.txt 2>&1 || true
             docker compose logs --tail=150 configurator create-site backend frontend mariadb scheduler queue-short > ../qa-artifacts/live/docker_compose_tail.log 2>&1 || true
+            docker compose logs --tail=80 create-site > ../qa-artifacts/live/create_site_tail.log 2>&1 || true
           fi
           if [ -f ../qa-artifacts/live/live_qa_results.json ]; then
             python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true

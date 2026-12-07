@@ -187,6 +187,82 @@ def _ensure_leave_allocation(
         alloc.submit()
 
 
+def _ensure_company_payable_account(frappe, company_name: str) -> None:
+    """Ensure Company.default_expense_claim_payable_account is set for HRMS Expense Claims."""
+    if not frappe.get_meta("Company").has_field("default_expense_claim_payable_account"):
+        return
+    if frappe.db.get_value("Company", company_name, "default_expense_claim_payable_account"):
+        return
+    payable_acc = frappe.db.get_value(
+        "Account",
+        {"company": company_name, "account_type": "Payable", "is_group": 0},
+        "name",
+    )
+    if payable_acc:
+        frappe.db.set_value(
+            "Company", company_name, "default_expense_claim_payable_account", payable_acc
+        )
+        if hasattr(frappe, "clear_document_cache"):
+            frappe.clear_document_cache("Company", company_name)
+
+
+def _ensure_expense_claim_accounts(frappe, company_name: str) -> int:
+    """
+    Ensure 'Travel' exists and every Expense Claim Type (including HRMS built-ins like
+    Calls, Food, Medical, Others, Travel) has a default Expense account for `company_name`.
+    Returns the number of Expense Claim Type records updated or created.
+    """
+    if not frappe.db.exists("DocType", "Expense Claim Type"):
+        return 0
+
+    expense_acc = (
+        frappe.db.get_value(
+            "Account",
+            {"company": company_name, "root_type": "Expense", "is_group": 0, "account_name": "Travel Expenses"},
+            "name",
+        )
+        or frappe.db.get_value(
+            "Account",
+            {
+                "company": company_name,
+                "root_type": "Expense",
+                "is_group": 0,
+                "account_type": ["in", ["", "Expense Account", "Chargeable"]],
+            },
+            "name",
+        )
+        or frappe.db.get_value(
+            "Account",
+            {"company": company_name, "root_type": "Expense", "is_group": 0},
+            "name",
+        )
+    )
+    if not expense_acc:
+        raise RuntimeError(f"No leaf Expense Account found for Company '{company_name}'.")
+
+    updated = 0
+    if not frappe.db.exists("Expense Claim Type", "Travel"):
+        ect = frappe.get_doc(
+            {
+                "doctype": "Expense Claim Type",
+                "expense_type": "Travel",
+                "accounts": [{"company": company_name, "default_account": expense_acc}],
+            }
+        )
+        ect.insert(ignore_permissions=True)
+        updated += 1
+
+    all_types = frappe.get_all("Expense Claim Type", pluck="name") or []
+    for ect_name in all_types:
+        if not frappe.db.exists("Expense Claim Account", {"parent": ect_name, "company": company_name}):
+            ect = frappe.get_doc("Expense Claim Type", ect_name)
+            ect.append("accounts", {"company": company_name, "default_account": expense_acc})
+            ect.save(ignore_permissions=True)
+            updated += 1
+
+    return updated
+
+
 def main() -> None:
     bench_sites = os.environ.get("SITES_PATH", "/home/frappe/frappe-bench/sites").strip() or "/home/frappe/frappe-bench/sites"
     site_name = os.environ.get("SITE_NAME", "frontend").strip() or "frontend"
@@ -476,32 +552,6 @@ def main() -> None:
                     else:
                         emp_name = emp_list[0]
 
-                    if frappe.db.exists("DocType", "Expense Claim Type"):
-                        expense_acc = frappe.db.get_value(
-                            "Account",
-                            {"company": company_name, "root_type": "Expense", "is_group": 0},
-                            "name",
-                        )
-                        if not frappe.db.exists("Expense Claim Type", "Travel"):
-                            ect = frappe.get_doc(
-                                {
-                                    "doctype": "Expense Claim Type",
-                                    "expense_type": "Travel",
-                                    "accounts": (
-                                        [{"company": company_name, "default_account": expense_acc}]
-                                        if expense_acc
-                                        else []
-                                    ),
-                                }
-                            )
-                            ect.insert(ignore_permissions=True)
-                        elif expense_acc and not frappe.db.exists(
-                            "Expense Claim Account", {"parent": "Travel", "company": company_name}
-                        ):
-                            ect = frappe.get_doc("Expense Claim Type", "Travel")
-                            ect.append("accounts", {"company": company_name, "default_account": expense_acc})
-                            ect.save(ignore_permissions=True)
-
                     # Seed one overdue submitted Sales Invoice for overdue reminder testing
                     if frappe.db.count("Sales Invoice") == 0:
                         inv = frappe.get_doc(
@@ -531,10 +581,17 @@ def main() -> None:
                         emp_list = frappe.get_all("Employee", filters={"company": company_name}, limit=1, pluck="name")
                         emp_name = emp_list[0] if emp_list else None
 
-                # Idempotently ensure Fiscal Years, Holiday List, Leave Type, and Leave Allocations
+                # Idempotently ensure Fiscal Years, Holiday List, Leave Allocations, Payable & Expense Claim Accounts
                 if company_name and frappe.db.exists("Company", company_name):
                     for yr in sorted({today.year, (today - datetime.timedelta(days=15)).year, future_test_date.year}):
                         _ensure_fiscal_year(frappe, yr)
+
+                    _ensure_company_payable_account(frappe, company_name)
+                    ect_updated = _ensure_expense_claim_accounts(frappe, company_name)
+                    print(
+                        f"[bootstrap] Expense Claim Type accounts ensured for Company '{company_name}' "
+                        f"({ect_updated} updated)."
+                    )
 
                     hl_name = _ensure_qa_holiday_list(frappe, company_name, employee_name=emp_name)
                     print(f"[bootstrap] Holiday List '{hl_name}' ensured for Company '{company_name}'.")
@@ -558,8 +615,9 @@ def main() -> None:
                 import traceback
 
                 frappe.db.rollback()
-                print(f"[bootstrap] Non-fatal demo seed note: {seed_err}", file=sys.stderr)
+                print(f"[bootstrap] Demo seed error: {seed_err}", file=sys.stderr)
                 traceback.print_exc(file=sys.stderr)
+                raise
 
         print("[bootstrap] Telegram Settings, User Mapping, and tester environment ready.")
     finally:
