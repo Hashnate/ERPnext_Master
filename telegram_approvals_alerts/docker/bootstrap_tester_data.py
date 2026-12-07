@@ -10,10 +10,19 @@ so a QA tester can immediately test every feature in Mock Telegram Mode.
 import datetime
 import os
 import sys
+from typing import Optional
 
 
 def _is_truthy(val: str) -> bool:
     return (val or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _coerce_date(val) -> datetime.date:
+    if isinstance(val, datetime.datetime):
+        return val.date()
+    if isinstance(val, datetime.date):
+        return val
+    return datetime.date.fromisoformat(str(val)[:10])
 
 
 def _ensure_fiscal_year(frappe, year: int) -> str:
@@ -48,6 +57,134 @@ def _ensure_price_lists(frappe, currency: str = "USD") -> None:
                     "currency": currency,
                 }
             ).insert(ignore_permissions=True)
+
+
+def _ensure_qa_holiday_list(
+    frappe,
+    company_name: str,
+    employee_name: Optional[str] = None,
+    start_date: Optional[datetime.date] = None,
+    end_date: Optional[datetime.date] = None,
+) -> str:
+    """
+    Create or reuse a valid Holiday List covering the QA Leave Application test window
+    and assign it to `company_name` (`default_holiday_list`) and its seeded Employee
+    (`holiday_list`). Idempotent across repeated runs.
+    """
+    today = datetime.date.today()
+    if start_date is None:
+        start_date = datetime.date(min(2024, today.year), 1, 1)
+    if end_date is None:
+        future_test_date = today + datetime.timedelta(days=90)
+        end_date = datetime.date(max(today.year, future_test_date.year), 12, 31)
+
+    default_name = f"{company_name} Holiday List"
+    existing_company_hl = frappe.db.get_value("Company", company_name, "default_holiday_list")
+
+    if existing_company_hl and frappe.db.exists("Holiday List", existing_company_hl):
+        hl_name = existing_company_hl
+    elif frappe.db.exists("Holiday List", default_name):
+        hl_name = default_name
+    else:
+        hl_doc = frappe.get_doc(
+            {
+                "doctype": "Holiday List",
+                "holiday_list_name": default_name,
+                "from_date": start_date.isoformat(),
+                "to_date": end_date.isoformat(),
+                "holidays": [
+                    {
+                        "holiday_date": f"{start_date.year}-01-01",
+                        "description": "New Year's Day",
+                    }
+                ],
+            }
+        )
+        hl_doc.insert(ignore_permissions=True)
+        hl_name = hl_doc.name
+
+    hl_doc = frappe.get_doc("Holiday List", hl_name)
+    cur_from = _coerce_date(hl_doc.from_date) if getattr(hl_doc, "from_date", None) else start_date
+    cur_to = _coerce_date(hl_doc.to_date) if getattr(hl_doc, "to_date", None) else end_date
+    needs_save = False
+    if cur_from > start_date:
+        hl_doc.from_date = start_date.isoformat()
+        needs_save = True
+    if cur_to < end_date:
+        hl_doc.to_date = end_date.isoformat()
+        needs_save = True
+    if needs_save:
+        hl_doc.save(ignore_permissions=True)
+
+    if frappe.db.get_value("Company", company_name, "default_holiday_list") != hl_name:
+        frappe.db.set_value("Company", company_name, "default_holiday_list", hl_name)
+        if hasattr(frappe, "clear_document_cache"):
+            frappe.clear_document_cache("Company", company_name)
+
+    emp_candidates = []
+    if employee_name:
+        emp_candidates.append(employee_name)
+    if frappe.db.exists("Employee", "HR-EMP-00001") and "HR-EMP-00001" not in emp_candidates:
+        emp_candidates.append("HR-EMP-00001")
+    if not emp_candidates:
+        emp_candidates.extend(
+            frappe.get_all("Employee", filters={"company": company_name}, limit=1, pluck="name")
+        )
+
+    for emp_id in emp_candidates:
+        if frappe.db.exists("Employee", emp_id):
+            emp_hl = frappe.db.get_value("Employee", emp_id, "holiday_list")
+            if not emp_hl or not frappe.db.exists("Holiday List", emp_hl):
+                frappe.db.set_value("Employee", emp_id, "holiday_list", hl_name)
+                if hasattr(frappe, "clear_document_cache"):
+                    frappe.clear_document_cache("Employee", emp_id)
+
+    return hl_name
+
+
+def _ensure_leave_allocation(
+    frappe,
+    employee_name: str,
+    company_name: str,
+    year: int,
+    leave_type: str = "Casual Leave",
+    days: int = 12,
+) -> None:
+    """Ensure a submitted Leave Allocation exists for `employee_name` covering `year`."""
+    if not (frappe.db.exists("DocType", "Leave Type") and frappe.db.exists("DocType", "Leave Allocation")):
+        return
+    if not frappe.db.exists("Leave Type", leave_type):
+        return
+
+    from_date = f"{year}-01-01"
+    to_date = f"{year}-12-31"
+    existing = frappe.get_all(
+        "Leave Allocation",
+        filters={
+            "employee": employee_name,
+            "leave_type": leave_type,
+            "docstatus": 1,
+            "from_date": ["<=", from_date],
+            "to_date": [">=", to_date],
+        },
+        limit=1,
+        pluck="name",
+    )
+    if not existing:
+        alloc = frappe.get_doc(
+            {
+                "doctype": "Leave Allocation",
+                "employee": employee_name,
+                "leave_type": leave_type,
+                "company": company_name,
+                "from_date": from_date,
+                "to_date": to_date,
+                "new_leaves_allocated": days,
+                "total_leaves_allocated": days,
+            }
+        )
+        alloc.insert(ignore_permissions=True)
+        alloc.submit()
 
 
 def main() -> None:
@@ -157,259 +294,264 @@ def main() -> None:
         # Commit core Telegram & Mailpit settings before optional demo master data
         frappe.db.commit()
 
-        # 4. Seed minimal ERPNext Company & Master Data if no Company exists yet
-        if _is_truthy(os.environ.get("SEED_DEMO_DATA", "1")) and not frappe.db.count("Company"):
+        # 4. Seed minimal ERPNext Company & Master Data if no Company exists yet,
+        # and idempotently ensure QA Holiday List / Leave Allocation coverage.
+        if _is_truthy(os.environ.get("SEED_DEMO_DATA", "1")):
             try:
                 from erpnext.setup.setup_wizard.operations.install_fixtures import install as install_fixtures
             except Exception:
                 install_fixtures = None
 
             try:
-                if install_fixtures and not frappe.db.exists("Party Type", "Employee"):
-                    install_fixtures("United States")
-
-                if not frappe.db.exists("Currency", "USD"):
-                    frappe.get_doc({"doctype": "Currency", "currency_name": "USD", "enabled": 1}).insert(
-                        ignore_permissions=True
-                    )
-                else:
-                    frappe.db.set_value("Currency", "USD", "enabled", 1)
-
                 today = datetime.date.today()
-                fy_name = _ensure_fiscal_year(frappe, today.year)
-                prev_day = today - datetime.timedelta(days=15)
-                if prev_day.year != today.year:
-                    _ensure_fiscal_year(frappe, prev_day.year)
-
-                _ensure_price_lists(frappe, currency="USD")
-
+                future_test_date = today + datetime.timedelta(days=90)
                 company_name = "Demo Agri Corp"
-                company = frappe.get_doc(
-                    {
-                        "doctype": "Company",
-                        "company_name": company_name,
-                        "abbr": "DAC",
-                        "default_currency": "USD",
-                        "country": "United States",
-                        "create_chart_of_accounts_based_on": "Standard Template",
-                    }
-                )
-                company.insert(ignore_permissions=True)
+                emp_name = None
 
-                # Set default expense claim payable account for HRMS Expense Claim submissions
-                payable_acc = frappe.db.get_value(
-                    "Account",
-                    {"company": company_name, "account_type": "Payable", "is_group": 0},
-                    "name",
-                )
-                if payable_acc and frappe.get_meta("Company").has_field("default_expense_claim_payable_account"):
-                    frappe.db.set_value(
-                        "Company", company_name, "default_expense_claim_payable_account", payable_acc
-                    )
+                if not frappe.db.count("Company"):
+                    if install_fixtures and not frappe.db.exists("Party Type", "Employee"):
+                        install_fixtures("United States")
 
-                frappe.db.set_single_value("Global Defaults", "default_company", company_name)
-                frappe.db.set_single_value("Global Defaults", "default_currency", "USD")
-                frappe.db.set_single_value("Global Defaults", "current_fiscal_year", fy_name)
-
-                # Supplier & Item for Purchase Orders (use non-group leaf classifications)
-                if not frappe.db.exists("Supplier Group", "All Supplier Groups"):
-                    frappe.get_doc(
-                        {"doctype": "Supplier Group", "supplier_group_name": "All Supplier Groups", "is_group": 1}
-                    ).insert(ignore_permissions=True)
-                supplier_group_leaf = "Raw Material"
-                if not frappe.db.exists("Supplier Group", supplier_group_leaf):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Supplier Group",
-                            "supplier_group_name": supplier_group_leaf,
-                            "parent_supplier_group": "All Supplier Groups",
-                            "is_group": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-                if not frappe.db.exists("Supplier", "Fresh Harvest Co-op"):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Supplier",
-                            "supplier_name": "Fresh Harvest Co-op",
-                            "supplier_group": supplier_group_leaf,
-                        }
-                    ).insert(ignore_permissions=True)
-
-                if not frappe.db.exists("Item Group", "All Item Groups"):
-                    frappe.get_doc(
-                        {"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1}
-                    ).insert(ignore_permissions=True)
-                item_group_leaf = "Products"
-                if not frappe.db.exists("Item Group", item_group_leaf):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Item Group",
-                            "item_group_name": item_group_leaf,
-                            "parent_item_group": "All Item Groups",
-                            "is_group": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-                if not frappe.db.exists("UOM", "Nos"):
-                    frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
-                if not frappe.db.exists("Item", "FERTILIZER-50KG"):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Item",
-                            "item_code": "FERTILIZER-50KG",
-                            "item_name": "Organic Fertilizer 50KG",
-                            "item_group": item_group_leaf,
-                            "stock_uom": "Nos",
-                            "is_stock_item": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-
-                # Customer for Overdue Sales Invoices
-                if not frappe.db.exists("Customer Group", "All Customer Groups"):
-                    frappe.get_doc(
-                        {"doctype": "Customer Group", "customer_group_name": "All Customer Groups", "is_group": 1}
-                    ).insert(ignore_permissions=True)
-                customer_group_leaf = "Commercial"
-                if not frappe.db.exists("Customer Group", customer_group_leaf):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Customer Group",
-                            "customer_group_name": customer_group_leaf,
-                            "parent_customer_group": "All Customer Groups",
-                            "is_group": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-                if not frappe.db.exists("Territory", "All Territories"):
-                    frappe.get_doc(
-                        {"doctype": "Territory", "territory_name": "All Territories", "is_group": 1}
-                    ).insert(ignore_permissions=True)
-                territory_leaf = "United States"
-                if not frappe.db.exists("Territory", territory_leaf):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Territory",
-                            "territory_name": territory_leaf,
-                            "parent_territory": "All Territories",
-                            "is_group": 0,
-                        }
-                    ).insert(ignore_permissions=True)
-                if not frappe.db.exists("Customer", "AgriMart Retailers"):
-                    frappe.get_doc(
-                        {
-                            "doctype": "Customer",
-                            "customer_name": "AgriMart Retailers",
-                            "customer_group": customer_group_leaf,
-                            "territory": territory_leaf,
-                            "email_id": "billing@agrimart.mock",
-                        }
-                    ).insert(ignore_permissions=True)
-
-                # Ensure Gender records exist (normally created by Frappe setup wizard)
-                for gender_name in ("Male", "Female", "Other"):
-                    if not frappe.db.exists("Gender", gender_name):
-                        frappe.get_doc({"doctype": "Gender", "gender": gender_name}).insert(
+                    if not frappe.db.exists("Currency", "USD"):
+                        frappe.get_doc({"doctype": "Currency", "currency_name": "USD", "enabled": 1}).insert(
                             ignore_permissions=True
                         )
+                    else:
+                        frappe.db.set_value("Currency", "USD", "enabled", 1)
 
-                # Employee + Leave Type + Leave Allocation + Expense Claim Type for HRMS testing
-                emp_list = frappe.get_all("Employee", limit=1, pluck="name")
-                if not emp_list:
-                    emp = frappe.get_doc(
+                    fy_name = _ensure_fiscal_year(frappe, today.year)
+                    prev_day = today - datetime.timedelta(days=15)
+                    if prev_day.year != today.year:
+                        _ensure_fiscal_year(frappe, prev_day.year)
+                    if future_test_date.year != today.year:
+                        _ensure_fiscal_year(frappe, future_test_date.year)
+
+                    _ensure_price_lists(frappe, currency="USD")
+
+                    company = frappe.get_doc(
                         {
-                            "doctype": "Employee",
-                            "first_name": "Ruwan",
-                            "last_name": "Fernando",
-                            "gender": "Male",
-                            "date_of_birth": "1992-05-15",
-                            "date_of_joining": "2024-01-10",
-                            "company": company_name,
-                            "status": "Active",
-                            "leave_approver": "Administrator",
-                            "expense_approver": "Administrator",
+                            "doctype": "Company",
+                            "company_name": company_name,
+                            "abbr": "DAC",
+                            "default_currency": "USD",
+                            "country": "United States",
+                            "create_chart_of_accounts_based_on": "Standard Template",
                         }
                     )
-                    emp.insert(ignore_permissions=True)
-                    emp_name = emp.name
-                else:
-                    emp_name = emp_list[0]
+                    company.insert(ignore_permissions=True)
 
-                if frappe.db.exists("DocType", "Leave Type"):
-                    if not frappe.db.exists("Leave Type", "Casual Leave"):
+                    # Set default expense claim payable account for HRMS Expense Claim submissions
+                    payable_acc = frappe.db.get_value(
+                        "Account",
+                        {"company": company_name, "account_type": "Payable", "is_group": 0},
+                        "name",
+                    )
+                    if payable_acc and frappe.get_meta("Company").has_field("default_expense_claim_payable_account"):
+                        frappe.db.set_value(
+                            "Company", company_name, "default_expense_claim_payable_account", payable_acc
+                        )
+
+                    frappe.db.set_single_value("Global Defaults", "default_company", company_name)
+                    frappe.db.set_single_value("Global Defaults", "default_currency", "USD")
+                    frappe.db.set_single_value("Global Defaults", "current_fiscal_year", fy_name)
+
+                    # Supplier & Item for Purchase Orders (use non-group leaf classifications)
+                    if not frappe.db.exists("Supplier Group", "All Supplier Groups"):
+                        frappe.get_doc(
+                            {"doctype": "Supplier Group", "supplier_group_name": "All Supplier Groups", "is_group": 1}
+                        ).insert(ignore_permissions=True)
+                    supplier_group_leaf = "Raw Material"
+                    if not frappe.db.exists("Supplier Group", supplier_group_leaf):
                         frappe.get_doc(
                             {
-                                "doctype": "Leave Type",
-                                "leave_type_name": "Casual Leave",
-                                "max_leaves_allowed": 12,
-                                "allow_negative": 0,
+                                "doctype": "Supplier Group",
+                                "supplier_group_name": supplier_group_leaf,
+                                "parent_supplier_group": "All Supplier Groups",
+                                "is_group": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                    if not frappe.db.exists("Supplier", "Fresh Harvest Co-op"):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Supplier",
+                                "supplier_name": "Fresh Harvest Co-op",
+                                "supplier_group": supplier_group_leaf,
                             }
                         ).insert(ignore_permissions=True)
 
-                    if frappe.db.exists("DocType", "Leave Allocation") and not frappe.db.exists(
-                        "Leave Allocation",
-                        {"employee": emp_name, "leave_type": "Casual Leave", "docstatus": 1},
-                    ):
-                        alloc = frappe.get_doc(
+                    if not frappe.db.exists("Item Group", "All Item Groups"):
+                        frappe.get_doc(
+                            {"doctype": "Item Group", "item_group_name": "All Item Groups", "is_group": 1}
+                        ).insert(ignore_permissions=True)
+                    item_group_leaf = "Products"
+                    if not frappe.db.exists("Item Group", item_group_leaf):
+                        frappe.get_doc(
                             {
-                                "doctype": "Leave Allocation",
-                                "employee": emp_name,
-                                "leave_type": "Casual Leave",
+                                "doctype": "Item Group",
+                                "item_group_name": item_group_leaf,
+                                "parent_item_group": "All Item Groups",
+                                "is_group": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                    if not frappe.db.exists("UOM", "Nos"):
+                        frappe.get_doc({"doctype": "UOM", "uom_name": "Nos"}).insert(ignore_permissions=True)
+                    if not frappe.db.exists("Item", "FERTILIZER-50KG"):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Item",
+                                "item_code": "FERTILIZER-50KG",
+                                "item_name": "Organic Fertilizer 50KG",
+                                "item_group": item_group_leaf,
+                                "stock_uom": "Nos",
+                                "is_stock_item": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+
+                    # Customer for Overdue Sales Invoices
+                    if not frappe.db.exists("Customer Group", "All Customer Groups"):
+                        frappe.get_doc(
+                            {"doctype": "Customer Group", "customer_group_name": "All Customer Groups", "is_group": 1}
+                        ).insert(ignore_permissions=True)
+                    customer_group_leaf = "Commercial"
+                    if not frappe.db.exists("Customer Group", customer_group_leaf):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Customer Group",
+                                "customer_group_name": customer_group_leaf,
+                                "parent_customer_group": "All Customer Groups",
+                                "is_group": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                    if not frappe.db.exists("Territory", "All Territories"):
+                        frappe.get_doc(
+                            {"doctype": "Territory", "territory_name": "All Territories", "is_group": 1}
+                        ).insert(ignore_permissions=True)
+                    territory_leaf = "United States"
+                    if not frappe.db.exists("Territory", territory_leaf):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Territory",
+                                "territory_name": territory_leaf,
+                                "parent_territory": "All Territories",
+                                "is_group": 0,
+                            }
+                        ).insert(ignore_permissions=True)
+                    if not frappe.db.exists("Customer", "AgriMart Retailers"):
+                        frappe.get_doc(
+                            {
+                                "doctype": "Customer",
+                                "customer_name": "AgriMart Retailers",
+                                "customer_group": customer_group_leaf,
+                                "territory": territory_leaf,
+                                "email_id": "billing@agrimart.mock",
+                            }
+                        ).insert(ignore_permissions=True)
+
+                    # Ensure Gender records exist (normally created by Frappe setup wizard)
+                    for gender_name in ("Male", "Female", "Other"):
+                        if not frappe.db.exists("Gender", gender_name):
+                            frappe.get_doc({"doctype": "Gender", "gender": gender_name}).insert(
+                                ignore_permissions=True
+                            )
+
+                    # Employee + Expense Claim Type for HRMS testing
+                    emp_list = frappe.get_all("Employee", limit=1, pluck="name")
+                    if not emp_list:
+                        emp = frappe.get_doc(
+                            {
+                                "doctype": "Employee",
+                                "first_name": "Ruwan",
+                                "last_name": "Fernando",
+                                "gender": "Male",
+                                "date_of_birth": "1992-05-15",
+                                "date_of_joining": "2024-01-10",
                                 "company": company_name,
-                                "from_date": f"{today.year}-01-01",
-                                "to_date": f"{today.year}-12-31",
-                                "new_leaves_allocated": 12,
-                                "total_leaves_allocated": 12,
+                                "status": "Active",
+                                "leave_approver": "Administrator",
+                                "expense_approver": "Administrator",
                             }
                         )
-                        alloc.insert(ignore_permissions=True)
-                        alloc.submit()
+                        emp.insert(ignore_permissions=True)
+                        emp_name = emp.name
+                    else:
+                        emp_name = emp_list[0]
 
-                if frappe.db.exists("DocType", "Expense Claim Type"):
-                    expense_acc = frappe.db.get_value(
-                        "Account",
-                        {"company": company_name, "root_type": "Expense", "is_group": 0},
-                        "name",
-                    )
-                    if not frappe.db.exists("Expense Claim Type", "Travel"):
-                        ect = frappe.get_doc(
-                            {
-                                "doctype": "Expense Claim Type",
-                                "expense_type": "Travel",
-                                "accounts": (
-                                    [{"company": company_name, "default_account": expense_acc}]
-                                    if expense_acc
-                                    else []
-                                ),
-                            }
+                    if frappe.db.exists("DocType", "Expense Claim Type"):
+                        expense_acc = frappe.db.get_value(
+                            "Account",
+                            {"company": company_name, "root_type": "Expense", "is_group": 0},
+                            "name",
                         )
-                        ect.insert(ignore_permissions=True)
-                    elif expense_acc and not frappe.db.exists(
-                        "Expense Claim Account", {"parent": "Travel", "company": company_name}
-                    ):
-                        ect = frappe.get_doc("Expense Claim Type", "Travel")
-                        ect.append("accounts", {"company": company_name, "default_account": expense_acc})
-                        ect.save(ignore_permissions=True)
-
-                # Seed one overdue submitted Sales Invoice for overdue reminder testing
-                if frappe.db.count("Sales Invoice") == 0:
-                    inv = frappe.get_doc(
-                        {
-                            "doctype": "Sales Invoice",
-                            "customer": "AgriMart Retailers",
-                            "company": company_name,
-                            "currency": "USD",
-                            "set_posting_time": 1,
-                            "posting_date": (today - datetime.timedelta(days=15)).isoformat(),
-                            "due_date": (today - datetime.timedelta(days=5)).isoformat(),
-                            "items": [
+                        if not frappe.db.exists("Expense Claim Type", "Travel"):
+                            ect = frappe.get_doc(
                                 {
-                                    "item_code": "FERTILIZER-50KG",
-                                    "qty": 2,
-                                    "rate": 150.0,
+                                    "doctype": "Expense Claim Type",
+                                    "expense_type": "Travel",
+                                    "accounts": (
+                                        [{"company": company_name, "default_account": expense_acc}]
+                                        if expense_acc
+                                        else []
+                                    ),
                                 }
-                            ],
-                        }
-                    )
-                    inv.insert(ignore_permissions=True)
-                    inv.submit()
+                            )
+                            ect.insert(ignore_permissions=True)
+                        elif expense_acc and not frappe.db.exists(
+                            "Expense Claim Account", {"parent": "Travel", "company": company_name}
+                        ):
+                            ect = frappe.get_doc("Expense Claim Type", "Travel")
+                            ect.append("accounts", {"company": company_name, "default_account": expense_acc})
+                            ect.save(ignore_permissions=True)
+
+                    # Seed one overdue submitted Sales Invoice for overdue reminder testing
+                    if frappe.db.count("Sales Invoice") == 0:
+                        inv = frappe.get_doc(
+                            {
+                                "doctype": "Sales Invoice",
+                                "customer": "AgriMart Retailers",
+                                "company": company_name,
+                                "currency": "USD",
+                                "set_posting_time": 1,
+                                "posting_date": (today - datetime.timedelta(days=15)).isoformat(),
+                                "due_date": (today - datetime.timedelta(days=5)).isoformat(),
+                                "items": [
+                                    {
+                                        "item_code": "FERTILIZER-50KG",
+                                        "qty": 2,
+                                        "rate": 150.0,
+                                    }
+                                ],
+                            }
+                        )
+                        inv.insert(ignore_permissions=True)
+                        inv.submit()
+                else:
+                    if not frappe.db.exists("Company", company_name):
+                        company_name = frappe.db.get_single_value("Global Defaults", "default_company") or ""
+                    if company_name:
+                        emp_list = frappe.get_all("Employee", filters={"company": company_name}, limit=1, pluck="name")
+                        emp_name = emp_list[0] if emp_list else None
+
+                # Idempotently ensure Fiscal Years, Holiday List, Leave Type, and Leave Allocations
+                if company_name and frappe.db.exists("Company", company_name):
+                    for yr in sorted({today.year, (today - datetime.timedelta(days=15)).year, future_test_date.year}):
+                        _ensure_fiscal_year(frappe, yr)
+
+                    hl_name = _ensure_qa_holiday_list(frappe, company_name, employee_name=emp_name)
+                    print(f"[bootstrap] Holiday List '{hl_name}' ensured for Company '{company_name}'.")
+
+                    if emp_name and frappe.db.exists("Employee", emp_name):
+                        if frappe.db.exists("DocType", "Leave Type") and not frappe.db.exists("Leave Type", "Casual Leave"):
+                            frappe.get_doc(
+                                {
+                                    "doctype": "Leave Type",
+                                    "leave_type_name": "Casual Leave",
+                                    "max_leaves_allowed": 12,
+                                    "allow_negative": 0,
+                                }
+                            ).insert(ignore_permissions=True)
+
+                        for alloc_yr in sorted({today.year, future_test_date.year}):
+                            _ensure_leave_allocation(frappe, emp_name, company_name, alloc_yr)
 
                 frappe.db.commit()
             except Exception as seed_err:
