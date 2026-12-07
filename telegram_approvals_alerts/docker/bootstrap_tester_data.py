@@ -104,6 +104,9 @@ def main() -> None:
         elif mock_enabled and not settings.accounts_chat_id:
             settings.accounts_chat_id = "MOCK-ACCOUNTS-CHAT-002"
 
+        if os.environ.get("DAILY_SUMMARY_TIME"):
+            settings.daily_summary_time = os.environ["DAILY_SUMMARY_TIME"].strip()
+
         settings.save(ignore_permissions=True)
 
         # 2. Ensure Administrator has an active Telegram User Mapping in Mock Mode

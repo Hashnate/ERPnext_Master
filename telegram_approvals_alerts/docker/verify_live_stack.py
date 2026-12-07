@@ -331,6 +331,65 @@ def main() -> None:
             f"[verify] Audit & Mock logs verified: {logs_res['mock_file_events_count']} mock JSONL events, "
             f"{len(logs_res['telegram_log_records'])} Telegram Log records."
         )
+
+        # 8. Workspace & /desk/telegram-approvals-alerts routing (BUG-TAA-003)
+        assert frappe.db.exists("Workspace", "Telegram Approvals Alerts"), "Telegram Approvals Alerts Workspace missing"
+        ws_doc = frappe.get_doc("Workspace", "Telegram Approvals Alerts")
+        shortcut_targets = {s.link_to for s in (ws_doc.shortcuts or [])}
+        assert {"Telegram Settings", "Telegram User Mapping", "Telegram Log"}.issubset(shortcut_targets), (
+            f"Workspace shortcuts missing expected DocTypes: {shortcut_targets}"
+        )
+        ws_code, _ = http.get("/desk/telegram-approvals-alerts")
+        assert ws_code == 200, f"/desk/telegram-approvals-alerts returned HTTP {ws_code}"
+        print("[verify] Workspace and /desk/telegram-approvals-alerts route verified.")
+
+        # 9. Webhook empty & malformed JSON -> HTTP 400 without traceback (TAA-TC-063)
+        for bad_label, bad_bytes in (("empty", b""), ("malformed", b"{invalid_json")):
+            req = urllib.request.Request(
+                f"{http.base_url}/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook",
+                data=bad_bytes,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                method="POST",
+            )
+            try:
+                with http.opener.open(req, timeout=15) as resp:
+                    raise AssertionError(f"Expected HTTP 400 for {bad_label} webhook body, got {resp.getcode()}")
+            except urllib.error.HTTPError as http_err:
+                err_body = http_err.read().decode("utf-8", errors="replace")
+                assert http_err.code == 400, f"Expected HTTP 400 for {bad_label}, got {http_err.code}: {err_body}"
+                assert "Traceback" not in err_body, f"Traceback leaked in {bad_label} response: {err_body}"
+        print("[verify] Webhook empty & malformed JSON HTTP 400 checks verified.")
+
+        # 10. Live Bot Token validation (BUG-TAA-001) & Daily Summary scheduler sync (BUG-TAA-002)
+        orig_mock_mode = settings.mock_mode
+        orig_time = settings.daily_summary_time
+        try:
+            settings.mock_mode = 0
+            settings.bot_token = ""
+            try:
+                settings.save(ignore_permissions=True)
+                raise AssertionError("Expected ValidationError when saving Live Mode with empty Bot Token")
+            except frappe.ValidationError:
+                pass
+            frappe.db.rollback()
+
+            settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
+            settings.mock_mode = orig_mock_mode
+            settings.daily_summary_time = "14:35:00"
+            settings.save(ignore_permissions=True)
+            frappe.db.commit()
+
+            method_path = "telegram_approvals_alerts.tasks.daily_summary.send_daily_summary"
+            jobs = frappe.get_all("Scheduled Job Type", filters={"method": method_path}, fields=["name", "cron_format"])
+            assert len(jobs) == 1 and jobs[0]["cron_format"] == "35 14 * * *", f"Unexpected jobs: {jobs}"
+        finally:
+            settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
+            settings.mock_mode = orig_mock_mode
+            settings.daily_summary_time = orig_time
+            settings.save(ignore_permissions=True)
+            frappe.db.commit()
+        print("[verify] Live Bot Token validation and Daily Summary scheduler sync verified.")
+
         print("[verify] ALL LIVE ERPNEXT + HRMS + MOCK TELEGRAM CHECKS PASSED!")
     finally:
         frappe.destroy()

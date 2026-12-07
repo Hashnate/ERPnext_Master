@@ -159,10 +159,12 @@ def send_overdue_invoice_reminders():
             filters={"role": ["in", ["Accounts Manager", "Accounts User"]], "parenttype": "User"},
             fields=["parent"],
         )
+        from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
+
         email_set = set()
         for u in accounts_users:
             parent = u.get("parent")
-            if not parent:
+            if not parent or not is_erpnext_user_enabled(parent):
                 continue
             if "@" in parent:
                 email_set.add(parent)

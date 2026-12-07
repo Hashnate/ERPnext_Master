@@ -11,28 +11,30 @@ logger = logging.getLogger(__name__)
 
 def get_leave_approver_recipients(assigned_approver: str = None) -> List[dict]:
     """
-    Find active Telegram approvers.
-    If assigned_approver is specified and mapped, returns that approver specifically.
-    Otherwise returns all active users with can_approve_leave = 1.
+    Find active, enabled Telegram approvers.
+    If assigned_approver is specified, enabled, and mapped, returns that approver specifically.
+    Otherwise returns all active, enabled users with can_approve_leave = 1.
     """
     try:
         import frappe
+        from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
 
-        if assigned_approver:
+        if assigned_approver and is_erpnext_user_enabled(assigned_approver):
             direct_mapped = frappe.get_all(
                 "Telegram User Mapping",
                 filters={"user": assigned_approver, "is_active": 1, "can_approve_leave": 1},
                 fields=["user", "telegram_chat_id", "telegram_username"],
             )
             if direct_mapped:
-                return direct_mapped
+                return [m for m in direct_mapped if is_erpnext_user_enabled(m.get("user"))]
 
-        # Fallback to all leave approvers
-        return frappe.get_all(
+        # Fallback to all enabled leave approvers
+        mappings = frappe.get_all(
             "Telegram User Mapping",
             filters={"is_active": 1, "can_approve_leave": 1},
             fields=["user", "telegram_chat_id", "telegram_username"],
         )
+        return [m for m in mappings if is_erpnext_user_enabled(m.get("user"))]
     except Exception as e:
         logger.error("Failed to query Leave approvers: %s", e)
         return []
@@ -105,6 +107,18 @@ def send_leave_approval_notification(doc):
 
         mock_enabled = is_mock_mode_enabled(settings)
         if not approvers and mock_enabled:
+            from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
+
+            has_any_mapping = bool(
+                frappe.get_all(
+                    "Telegram User Mapping",
+                    filters={"is_active": 1, "can_approve_leave": 1},
+                    limit=1,
+                )
+            )
+            if has_any_mapping or (assigned_approver and not is_erpnext_user_enabled(assigned_approver)):
+                logger.info("Mapped or assigned Leave approvers are disabled in ERPNext; skipping notification.")
+                return
             from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
             fallback_user = assigned_approver or "mock_leave_approver@example.local"
             approvers = [

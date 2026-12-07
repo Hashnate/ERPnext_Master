@@ -62,31 +62,79 @@ def parse_callback_data(raw_data: str) -> Tuple[Optional[str], Optional[str], Op
     return action, doctype, docname
 
 
-def get_request_data() -> Dict[str, Any]:
-    """Retrieve JSON request body safely from Frappe request context."""
+def parse_webhook_request() -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """
+    Parse incoming webhook JSON body strictly.
+    Returns (payload_dict, error_reason):
+      - (dict, None) for valid JSON object payloads (including {}).
+      - (None, "empty_body") when the request body is empty or missing.
+      - (None, "invalid_json") when the request body is malformed JSON or not a JSON object.
+    """
     try:
         import frappe
+    except ImportError:
+        return None, "empty_body"
 
-        if hasattr(frappe, "request") and frappe.request:
-            if hasattr(frappe.request, "get_json") and callable(frappe.request.get_json):
-                data = frappe.request.get_json()
-                if data:
-                    return data
-            if hasattr(frappe.request, "get_data"):
-                raw_bytes = frappe.request.get_data()
-                if raw_bytes:
-                    if isinstance(raw_bytes, bytes):
-                        raw_bytes = raw_bytes.decode("utf-8")
-                    return json.loads(raw_bytes)
+    req = getattr(frappe, "request", None)
+    if req is not None:
+        if hasattr(req, "get_data") and callable(req.get_data):
+            raw_data = req.get_data()
+            if isinstance(raw_data, (bytes, bytearray)):
+                try:
+                    raw_text = bytes(raw_data).decode("utf-8")
+                except UnicodeDecodeError:
+                    logger.warning("Telegram webhook received non-UTF-8 request body.")
+                    return None, "invalid_json"
+                if not raw_text.strip():
+                    return None, "empty_body"
+                try:
+                    parsed = json.loads(raw_text)
+                except (ValueError, TypeError):
+                    logger.warning("Telegram webhook received malformed JSON payload.")
+                    return None, "invalid_json"
+                if not isinstance(parsed, dict):
+                    logger.warning("Telegram webhook expected JSON object, got %s.", type(parsed).__name__)
+                    return None, "invalid_json"
+                return parsed, None
+            elif isinstance(raw_data, str):
+                if not raw_data.strip():
+                    return None, "empty_body"
+                try:
+                    parsed = json.loads(raw_data)
+                except (ValueError, TypeError):
+                    logger.warning("Telegram webhook received malformed JSON payload.")
+                    return None, "invalid_json"
+                if not isinstance(parsed, dict):
+                    logger.warning("Telegram webhook expected JSON object, got %s.", type(parsed).__name__)
+                    return None, "invalid_json"
+                return parsed, None
 
-        if hasattr(frappe, "local") and hasattr(frappe.local, "form_dict"):
-            form = frappe.local.form_dict
-            if isinstance(form, dict) and "update_id" in form:
-                return dict(form)
-    except Exception as e:
-        logger.warning("Could not parse request json: %s", e)
+        if hasattr(req, "get_json") and callable(req.get_json):
+            try:
+                data = req.get_json()
+            except Exception:
+                logger.warning("Telegram webhook failed to parse request JSON via get_json().")
+                return None, "invalid_json"
+            if data is None:
+                form = getattr(getattr(frappe, "local", None), "form_dict", None)
+                if isinstance(form, dict) and "update_id" in form:
+                    return dict(form), None
+                return None, "empty_body"
+            if not isinstance(data, dict):
+                return None, "invalid_json"
+            return data, None
 
-    return {}
+    form = getattr(getattr(frappe, "local", None), "form_dict", None)
+    if isinstance(form, dict) and "update_id" in form:
+        return dict(form), None
+
+    return None, "empty_body"
+
+
+def get_request_data() -> Dict[str, Any]:
+    """Retrieve JSON request body safely from Frappe request context."""
+    data, _ = parse_webhook_request()
+    return data if isinstance(data, dict) else {}
 
 
 def handle_callback_query(callback_query: Dict[str, Any], client) -> Dict[str, Any]:
@@ -338,51 +386,62 @@ def telegram_webhook():
         log_telegram_event,
     )
 
-    # 1. Validate Secret Token Header
-    settings = get_telegram_settings()
-    configured_secret = get_webhook_secret(settings)
-    header_secret = None
-    if hasattr(frappe, "get_request_header") and callable(frappe.get_request_header):
-        header_secret = frappe.get_request_header("X-Telegram-Bot-Api-Secret-Token")
-        if not header_secret:
-            header_secret = frappe.get_request_header("x-telegram-bot-api-secret-token")
-    if not header_secret and hasattr(frappe, "request") and hasattr(frappe.request, "headers"):
-        headers = getattr(frappe.request, "headers", None) or {}
-        for k, v in headers.items():
-            if k.lower() == "x-telegram-bot-api-secret-token":
-                header_secret = v
-                break
+    try:
+        # 1. Validate Secret Token Header
+        settings = get_telegram_settings()
+        configured_secret = get_webhook_secret(settings)
+        header_secret = None
+        if hasattr(frappe, "get_request_header") and callable(frappe.get_request_header):
+            header_secret = frappe.get_request_header("X-Telegram-Bot-Api-Secret-Token")
+            if not header_secret:
+                header_secret = frappe.get_request_header("x-telegram-bot-api-secret-token")
+        if not header_secret and hasattr(frappe, "request") and hasattr(frappe.request, "headers"):
+            headers = getattr(frappe.request, "headers", None) or {}
+            for k, v in headers.items():
+                if k.lower() == "x-telegram-bot-api-secret-token":
+                    header_secret = v
+                    break
 
-    if configured_secret and not validate_secret_token(configured_secret, header_secret):
-        logger.warning("Telegram webhook received with invalid secret token.")
-        log_telegram_event(
-            direction="Inbound",
-            status="Failed",
-            action="webhook_auth_failed",
-            request_payload={"header_received": bool(header_secret)},
-            response_payload={"error": "Unauthorized secret token"},
-        )
-        frappe.response["http_status_code"] = 401
-        return {"status": "error", "message": "Unauthorized"}
+        if configured_secret and not validate_secret_token(configured_secret, header_secret):
+            logger.warning("Telegram webhook received with invalid secret token.")
+            log_telegram_event(
+                direction="Inbound",
+                status="Failed",
+                action="webhook_auth_failed",
+                request_payload={"header_received": bool(header_secret)},
+                response_payload={"error": "Unauthorized secret token"},
+            )
+            frappe.response["http_status_code"] = 401
+            return {"status": "error", "message": "Unauthorized"}
 
-    # Check if integration is explicitly disabled
-    if settings is not None and getattr(settings, "enabled", 1) in (0, "0", False):
-        return {"status": "ignored", "message": "integration_disabled"}
+        # Check if integration is explicitly disabled
+        if settings is not None and getattr(settings, "enabled", 1) in (0, "0", False):
+            return {"status": "ignored", "message": "integration_disabled"}
 
-    # 2. Extract Update Data
-    update_data = get_request_data()
-    if not update_data:
-        return {"status": "ok", "message": "empty_payload"}
+        # 2. Extract and strictly validate Update Data
+        update_data, parse_error = parse_webhook_request()
+        if parse_error == "empty_body":
+            frappe.response["http_status_code"] = 400
+            return {"status": "error", "message": "Empty webhook request body."}
+        if parse_error == "invalid_json":
+            frappe.response["http_status_code"] = 400
+            return {"status": "error", "message": "Malformed JSON webhook payload."}
+        if not update_data:
+            return {"status": "ok", "message": "empty_payload"}
 
-    client = TelegramBotClient()
+        client = TelegramBotClient()
 
-    # 3. Route Callback Query (Buttons) vs Message
-    if update_data.get("callback_query"):
-        result = handle_callback_query(update_data["callback_query"], client)
-        return {"status": "ok", "result": result}
+        # 3. Route Callback Query (Buttons) vs Message
+        if update_data.get("callback_query"):
+            result = handle_callback_query(update_data["callback_query"], client)
+            return {"status": "ok", "result": result}
 
-    elif update_data.get("message"):
-        result = handle_text_message(update_data["message"], client)
-        return {"status": "ok", "result": result}
+        elif update_data.get("message"):
+            result = handle_text_message(update_data["message"], client)
+            return {"status": "ok", "result": result}
 
-    return {"status": "ok", "message": "unhandled_update_type"}
+        return {"status": "ok", "message": "unhandled_update_type"}
+    except Exception:
+        logger.exception("Unhandled exception while processing Telegram webhook")
+        frappe.response["http_status_code"] = 500
+        return {"status": "error", "message": "Webhook processing failed."}

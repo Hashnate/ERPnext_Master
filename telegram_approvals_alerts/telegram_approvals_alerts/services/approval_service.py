@@ -10,6 +10,23 @@ from typing import Any, Dict, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 
+def is_erpnext_user_enabled(erp_user: Optional[str]) -> bool:
+    """Return True only when the ERPNext User exists and has enabled=1."""
+    if not erp_user or not str(erp_user).strip():
+        return False
+
+    try:
+        import frappe
+
+        user_enabled = frappe.db.get_value("User", str(erp_user).strip(), "enabled")
+        if user_enabled is None or user_enabled in (0, "0", False):
+            return False
+        return True
+    except Exception as e:
+        logger.warning("Failed to verify enabled status for User %s: %s", erp_user, e)
+        return False
+
+
 def get_mapped_telegram_user(telegram_chat_id: str) -> Optional[Dict[str, Any]]:
     """
     Look up active ERPNext user mapped to the given Telegram Chat ID.
@@ -41,11 +58,9 @@ def get_mapped_telegram_user(telegram_chat_id: str) -> Optional[Dict[str, Any]]:
         if users:
             user_record = users[0]
             erp_user = user_record.get("user")
-            if erp_user:
-                user_enabled = frappe.db.get_value("User", erp_user, "enabled")
-                if user_enabled is None or user_enabled in (0, "0", False):
-                    logger.warning("Mapped ERPNext user %s is disabled or missing in User doctype.", erp_user)
-                    return None
+            if not is_erpnext_user_enabled(erp_user):
+                logger.warning("Mapped ERPNext user %s is disabled or missing in User doctype.", erp_user)
+                return None
             return user_record
         return None
     except Exception as e:
@@ -328,6 +343,12 @@ def process_approval_action(
         return {"success": False, "status_code": "FORBIDDEN", "message": perm_msg}
 
     erp_user = mapping.get("user")
+    if not is_erpnext_user_enabled(erp_user):
+        return {
+            "success": False,
+            "status_code": "UNAUTHORIZED",
+            "message": "Your ERPNext user account is disabled or inactive.",
+        }
     prev_user = None
 
     try:

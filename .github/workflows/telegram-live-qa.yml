@@ -1,0 +1,213 @@
+name: Live ERPNext + HRMS QA Verification
+
+on:
+  push:
+    branches:
+      - risna
+    paths:
+      - 'telegram_approvals_alerts/**'
+      - '.github/workflows/telegram-live-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: telegram-approvals-erpnext
+  IMAGE_TAG: v15-qa
+
+jobs:
+  offline-and-mock-tests:
+    name: Offline Unit, Bug-Fix & Mock Simulation Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Test Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest pyyaml requests
+
+      - name: Run Full Pytest Suite, Bug-Fix Suite & Mock Simulation
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          set -euo pipefail
+          mkdir -p ../qa-artifacts/offline
+          python -m pytest -v --tb=short --junitxml=../qa-artifacts/offline/junit_pytest.xml | tee ../qa-artifacts/offline/pytest_full.log
+          python -m pytest -v --tb=short telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py | tee ../qa-artifacts/offline/pytest_bug_fixes.log
+          python run_mock_simulation.py | tee ../qa-artifacts/offline/mock_simulation.json
+          cp logs/mock_telegram_session.log ../qa-artifacts/offline/ || true
+          cp logs/mock_telegram_messages.jsonl ../qa-artifacts/offline/ || true
+
+      - name: Upload Offline QA Evidence Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-offline-evidence
+          path: qa-artifacts/offline/
+          retention-days: 30
+
+  live-erpnext-hrms-qa:
+    name: Live ERPNext v15 + HRMS + Mailpit + Gunicorn QA
+    needs: offline-and-mock-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Free Runner Disk Space for ERPNext v15 + HRMS Build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Full ERPNext v15 + HRMS v15 + telegram_approvals_alerts Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./telegram_approvals_alerts
+          file: ./telegram_approvals_alerts/Dockerfile
+          load: true
+          tags: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start Full Compose Stack & Run Baseline + Extended Live QA
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          set -euo pipefail
+          mkdir -p ../qa-artifacts/live
+          cat << 'EOF' > .env
+          ERPNEXT_TELEGRAM_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          SITE_NAME=frontend
+          ERPNEXT_PORT=8080
+          MAILPIT_UI_PORT=8025
+          ADMIN_PASSWORD=ci_test_admin_password
+          MYSQL_ROOT_PASSWORD=ci_test_db_password
+          SEED_DEMO_DATA=1
+          MOCK_TELEGRAM_MODE=1
+          TELEGRAM_MOCK_MODE=1
+          TELEGRAM_MOCK_LOG_DIR=/home/frappe/frappe-bench/sites/mock_telegram_logs
+          ENABLE_PO_APPROVAL=1
+          ENABLE_LEAVE_APPROVAL=1
+          ENABLE_EXPENSE_APPROVAL=1
+          ENABLE_DAILY_SUMMARY=1
+          ENABLE_OVERDUE_REMINDERS=1
+          ENABLE_CUSTOMER_EMAIL_REMINDERS=0
+          EOF
+
+          docker compose up -d
+
+          echo "Waiting for create-site to finish provisioning..."
+          for i in $(seq 1 90); do
+            STATUS=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "pending")
+            echo "[$i/90] create-site status: $STATUS"
+            if [ "$STATUS" = "exited:0" ]; then
+              break
+            elif echo "$STATUS" | grep -q "^exited:"; then
+              docker compose logs create-site | tee ../qa-artifacts/live/create_site_failure.log
+              exit 1
+            fi
+            sleep 5
+          done
+
+          FINAL_CREATE_SITE=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "unknown")
+          if [ "$FINAL_CREATE_SITE" != "exited:0" ]; then
+            echo "create-site did not exit cleanly: $FINAL_CREATE_SITE"
+            docker compose logs create-site | tee ../qa-artifacts/live/create_site_timeout.log
+            exit 1
+          fi
+
+          echo "Waiting for ERPNext frontend health..."
+          PING_OK=0
+          for i in $(seq 1 36); do
+            if curl -sf http://127.0.0.1:8080/api/method/ping; then
+              PING_OK=1
+              break
+            fi
+            sleep 5
+          done
+          if [ "$PING_OK" != "1" ]; then
+            echo "ERPNext frontend failed to become healthy"
+            exit 1
+          fi
+
+          docker compose ps | tee ../qa-artifacts/live/compose_ps.txt
+          docker compose exec -T backend bench --site frontend list-apps | tee ../qa-artifacts/live/installed_apps.txt
+          docker compose exec -T backend bench --site frontend scheduler status | tee ../qa-artifacts/live/scheduler_status.txt || true
+
+          echo "=== Running Baseline Live Stack Verification ==="
+          docker compose exec -T -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python \
+            /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_stack.py \
+            | tee ../qa-artifacts/live/verify_live_stack.log
+
+          echo "=== Running Extended Live QA Verification ==="
+          docker compose exec -T -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python \
+            /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_qa_extended.py \
+            | tee ../qa-artifacts/live/verify_live_qa_extended.log
+
+          echo "=== Capturing Mailpit, Mock Logs & Screenshots ==="
+          curl -sf http://127.0.0.1:8025/api/v1/messages > ../qa-artifacts/live/mailpit_messages.json || true
+          docker compose cp backend:/home/frappe/frappe-bench/sites/live_qa_results.json ../qa-artifacts/live/live_qa_results.json || true
+          docker compose cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_session.log ../qa-artifacts/live/mock_telegram_session.log || true
+          docker compose cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_messages.jsonl ../qa-artifacts/live/mock_telegram_messages.jsonl || true
+
+          if command -v google-chrome >/dev/null 2>&1; then
+            google-chrome --headless --no-sandbox --disable-gpu --window-size=1280,800 \
+              --screenshot=../qa-artifacts/live/01_erpnext_login.png http://127.0.0.1:8080/login || true
+            google-chrome --headless --no-sandbox --disable-gpu --window-size=1280,800 \
+              --screenshot=../qa-artifacts/live/02_mailpit_inbox.png http://127.0.0.1:8025 || true
+          fi
+
+      - name: Collect Container Logs & Publish Step Summary
+        if: always()
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          mkdir -p ../qa-artifacts/live
+          if [ -f .env ]; then
+            docker compose ps -a > ../qa-artifacts/live/compose_ps_final.txt 2>&1 || true
+            docker compose logs --tail=150 configurator create-site backend frontend mariadb scheduler queue-short > ../qa-artifacts/live/docker_compose_tail.log 2>&1 || true
+          fi
+          if [ -f ../qa-artifacts/live/live_qa_results.json ]; then
+            python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json
+          data = json.load(open("../qa-artifacts/live/live_qa_results.json"))
+          print("### Live ERPNext v15 + HRMS QA Summary\n")
+          print(f"- **Total Extended Checks:** {data['total_checks']}")
+          print(f"- **Passed:** {data['passed']}")
+          print(f"- **Failed:** {data['failed']}\n")
+          print("| Case / Bug ID | Scenario | Status | Detail |")
+          print("| :--- | :--- | :---: | :--- |")
+          for r in data["results"]:
+              print(f"| `{r['id']}` | {r['title']} | **{r['status']}** | {r['detail']} |")
+          PYEOF
+          fi
+
+      - name: Upload Live QA Evidence Artifact
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-live-erpnext-evidence
+          path: qa-artifacts/live/
+          retention-days: 30
+
+      - name: Tear Down Compose Stack
+        if: always()
+        working-directory: ./telegram_approvals_alerts
+        run: |
+          if [ -f .env ]; then
+            docker compose down -v
+          fi

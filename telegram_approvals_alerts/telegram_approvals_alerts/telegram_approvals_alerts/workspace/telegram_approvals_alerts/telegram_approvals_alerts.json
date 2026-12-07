@@ -1,0 +1,93 @@
+{
+ "app": "telegram_approvals_alerts",
+ "charts": [],
+ "content": "[{\"id\": \"taa_hdr_001\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Telegram Approvals &amp; Alerts</b></span>\", \"col\": 12}}, {\"id\": \"taa_sc_001\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Telegram Settings\", \"col\": 4}}, {\"id\": \"taa_sc_002\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Telegram User Mapping\", \"col\": 4}}, {\"id\": \"taa_sc_003\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Telegram Log\", \"col\": 4}}, {\"id\": \"taa_sp_001\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"taa_card_001\", \"type\": \"card\", \"data\": {\"card_name\": \"Telegram Configuration & Audit\", \"col\": 6}}]",
+ "creation": "2026-12-04 12:00:00.000000",
+ "custom_blocks": [],
+ "docstatus": 0,
+ "doctype": "Workspace",
+ "for_user": "",
+ "hide_custom": 0,
+ "icon": "bell",
+ "idx": 0,
+ "is_hidden": 0,
+ "label": "Telegram Approvals Alerts",
+ "links": [
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Telegram Configuration & Audit",
+   "link_count": 3,
+   "onboard": 0,
+   "type": "Card Break"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Telegram Settings",
+   "link_count": 0,
+   "link_to": "Telegram Settings",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Telegram User Mapping",
+   "link_count": 0,
+   "link_to": "Telegram User Mapping",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Telegram Log",
+   "link_count": 0,
+   "link_to": "Telegram Log",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  }
+ ],
+ "modified": "2026-12-04 17:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Telegram Approvals Alerts",
+ "name": "Telegram Approvals Alerts",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 25.0,
+ "shortcuts": [
+  {
+   "color": "Blue",
+   "doc_view": "",
+   "label": "Telegram Settings",
+   "link_to": "Telegram Settings",
+   "type": "DocType"
+  },
+  {
+   "color": "Green",
+   "doc_view": "List",
+   "label": "Telegram User Mapping",
+   "link_to": "Telegram User Mapping",
+   "type": "DocType"
+  },
+  {
+   "color": "Orange",
+   "doc_view": "List",
+   "label": "Telegram Log",
+   "link_to": "Telegram Log",
+   "type": "DocType"
+  }
+ ],
+ "standard": 1,
+ "title": "Telegram Approvals Alerts",
+ "type": "Workspace"
+}

@@ -16,4 +16,4 @@ exec /home/frappe/frappe-bench/env/bin/gunicorn \
   --worker-tmp-dir=/dev/shm \
   --timeout="$GUNICORN_TIMEOUT" \
   --preload \
-  frappe.app:application
+  telegram_approvals_alerts.wsgi:application

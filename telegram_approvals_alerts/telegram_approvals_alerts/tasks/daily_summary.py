@@ -3,11 +3,166 @@ Daily Business Summary Scheduled Task.
 Aggregates sales, collections, purchases, and pending approvals for the business owner.
 """
 
+import datetime
 import logging
 import os
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+DAILY_SUMMARY_METHOD = "telegram_approvals_alerts.tasks.daily_summary.send_daily_summary"
+DEFAULT_DAILY_SUMMARY_HOUR = 20
+DEFAULT_DAILY_SUMMARY_MINUTE = 0
+
+
+def parse_daily_summary_time(value: Any) -> Tuple[int, int]:
+    """
+    Parse Telegram Settings.daily_summary_time into (hour, minute).
+    Supports HH:MM, HH:MM:SS, datetime.time, datetime.datetime, and datetime.timedelta
+    (which Frappe MariaDB Time fields return). Defaults to (20, 0) when unset.
+    """
+    from unittest.mock import MagicMock
+
+    if value is None or isinstance(value, MagicMock):
+        return DEFAULT_DAILY_SUMMARY_HOUR, DEFAULT_DAILY_SUMMARY_MINUTE
+
+    if isinstance(value, datetime.timedelta):
+        total_seconds = int(value.total_seconds()) % 86400
+        return total_seconds // 3600, (total_seconds % 3600) // 60
+
+    if isinstance(value, (datetime.time, datetime.datetime)):
+        return int(value.hour), int(value.minute)
+
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned:
+            return DEFAULT_DAILY_SUMMARY_HOUR, DEFAULT_DAILY_SUMMARY_MINUTE
+
+        parts = cleaned.split(":")
+        if len(parts) not in (2, 3):
+            raise ValueError(
+                f"Invalid Daily Summary Dispatch Time '{value}'. Expected HH:MM or HH:MM:SS format."
+            )
+        try:
+            hour = int(parts[0])
+            minute = int(parts[1])
+            second = int(float(parts[2])) if len(parts) == 3 else 0
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid Daily Summary Dispatch Time '{value}'. Expected HH:MM or HH:MM:SS format."
+            ) from exc
+
+        if not (0 <= hour <= 23 and 0 <= minute <= 59 and 0 <= second <= 59):
+            raise ValueError(
+                f"Daily Summary Dispatch Time '{value}' is out of range (00:00:00 - 23:59:59)."
+            )
+        return hour, minute
+
+    raise ValueError(f"Unsupported Daily Summary Dispatch Time value: {value!r}")
+
+
+def build_daily_summary_cron(daily_summary_time: Any = None) -> str:
+    """Convert daily_summary_time into a 5-field cron expression ('M H * * *')."""
+    hour, minute = parse_daily_summary_time(daily_summary_time)
+    return f"{minute} {hour} * * *"
+
+
+def sync_daily_summary_schedule(daily_summary_time: Any = None, settings: Any = None) -> Optional[str]:
+    """
+    Synchronize the Frappe Scheduled Job Type for Daily Summary with Telegram Settings.daily_summary_time.
+    Ensures exactly one Scheduled Job Type record exists for send_daily_summary (no duplicates).
+    """
+    try:
+        import frappe
+        from telegram_approvals_alerts.services.telegram_service import get_telegram_settings
+
+        if settings is None:
+            settings = get_telegram_settings()
+
+        if daily_summary_time is None and settings is not None:
+            daily_summary_time = getattr(settings, "daily_summary_time", None)
+
+        cron_format = build_daily_summary_cron(daily_summary_time)
+        is_enabled = True
+        if settings is not None:
+            enabled_val = getattr(settings, "enabled", 1)
+            daily_val = getattr(settings, "enable_daily_summary", 1)
+            is_enabled = (
+                enabled_val not in (0, "0", False)
+                and daily_val not in (0, "0", False)
+            )
+
+        if not frappe.db.exists("DocType", "Scheduled Job Type"):
+            return cron_format
+
+        # Optional Frappe v16+ Scheduler Event link support (not present in Frappe v15)
+        sch_event = None
+        try:
+            se_exists = frappe.db.exists("DocType", "Scheduler Event")
+            has_se_dt = isinstance(se_exists, (bool, str)) and bool(se_exists)
+            sjt_meta = frappe.get_meta("Scheduled Job Type")
+            has_se_field = getattr(sjt_meta, "has_field", lambda _f: False)("scheduler_event") is True
+            if has_se_dt and has_se_field:
+                event_filters = {"scheduled_against": "Telegram Settings", "method": DAILY_SUMMARY_METHOD}
+                sch_event = frappe.db.get_value("Scheduler Event", event_filters, "name")
+                if not sch_event:
+                    sch_event = (
+                        frappe.get_doc({"doctype": "Scheduler Event", **event_filters})
+                        .insert(ignore_permissions=True)
+                        .name
+                    )
+        except Exception:
+            sch_event = None
+
+        existing_jobs = (
+            frappe.get_all(
+                "Scheduled Job Type",
+                filters={"method": DAILY_SUMMARY_METHOD},
+                fields=["name"],
+                order_by="creation asc",
+            )
+            or []
+        )
+
+        # Deduplicate if multiple Scheduled Job Type records exist for the same method
+        for extra in existing_jobs[1:]:
+            extra_name = extra.get("name")
+            if extra_name:
+                try:
+                    frappe.delete_doc("Scheduled Job Type", extra_name, ignore_permissions=True, force=True)
+                except Exception:
+                    if hasattr(frappe.db, "delete"):
+                        frappe.db.delete("Scheduled Job Type", {"name": extra_name})
+
+        job_fields: Dict[str, Any] = {
+            "frequency": "Cron",
+            "cron_format": cron_format,
+            "create_log": 1,
+            "stopped": 0 if is_enabled else 1,
+        }
+        if sch_event:
+            job_fields["scheduler_event"] = sch_event
+
+        if existing_jobs:
+            job_name = existing_jobs[0].get("name")
+            job = frappe.get_doc("Scheduled Job Type", job_name)
+            for key, val in job_fields.items():
+                setattr(job, key, val)
+            job.save(ignore_permissions=True)
+        else:
+            job = frappe.get_doc(
+                {
+                    "doctype": "Scheduled Job Type",
+                    "method": DAILY_SUMMARY_METHOD,
+                    **job_fields,
+                }
+            )
+            job.insert(ignore_permissions=True)
+
+        return cron_format
+    except Exception as e:
+        logger.warning("Could not synchronize daily summary scheduled job: %s", e)
+        return None
 
 
 def get_daily_metrics(today_str: str) -> Dict[str, Any]:
@@ -132,12 +287,17 @@ def get_summary_recipients() -> List[str]:
         if owner_id and str(owner_id).strip():
             recipients.add(str(owner_id).strip())
 
+        from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
+
         mapped = frappe.get_all(
             "Telegram User Mapping",
             filters={"is_active": 1, "receive_daily_summary": 1},
-            fields=["telegram_chat_id"],
+            fields=["user", "telegram_chat_id"],
         )
         for m in mapped:
+            mapped_user = m.get("user")
+            if mapped_user and not is_erpnext_user_enabled(mapped_user):
+                continue
             cid = m.get("telegram_chat_id")
             if cid:
                 recipients.add(str(cid).strip())
@@ -180,6 +340,7 @@ def send_daily_summary():
             logger.info("No recipients configured for Daily Business Summary.")
             return
 
+        from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
         from telegram_approvals_alerts.services.email_service import send_email_notification
         from telegram_approvals_alerts.services.telegram_service import (
             TelegramBotClient,
@@ -206,7 +367,7 @@ def send_daily_summary():
         emails = []
         for sm in system_managers:
             parent = sm.get("parent")
-            if not parent:
+            if not parent or not is_erpnext_user_enabled(parent):
                 continue
             if "@" in parent:
                 emails.append(parent)

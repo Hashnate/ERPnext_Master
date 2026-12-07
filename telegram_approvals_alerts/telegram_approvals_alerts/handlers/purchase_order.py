@@ -10,15 +10,17 @@ logger = logging.getLogger(__name__)
 
 
 def get_po_approver_recipients() -> List[dict]:
-    """Retrieve all active Telegram users permitted to approve Purchase Orders."""
+    """Retrieve all active, enabled ERPNext users permitted to approve Purchase Orders."""
     try:
         import frappe
+        from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
 
-        return frappe.get_all(
+        mappings = frappe.get_all(
             "Telegram User Mapping",
             filters={"is_active": 1, "can_approve_po": 1},
             fields=["user", "telegram_chat_id", "telegram_username"],
         )
+        return [m for m in mappings if is_erpnext_user_enabled(m.get("user"))]
     except Exception as e:
         logger.error("Failed to query PO approvers: %s", e)
         return []
@@ -116,6 +118,16 @@ def send_po_approval_notification(doc):
 
         mock_enabled = is_mock_mode_enabled(settings)
         if not approvers and mock_enabled:
+            has_any_mapping = bool(
+                frappe.get_all(
+                    "Telegram User Mapping",
+                    filters={"is_active": 1, "can_approve_po": 1},
+                    limit=1,
+                )
+            )
+            if has_any_mapping:
+                logger.info("All mapped PO approvers are disabled in ERPNext; skipping notification.")
+                return
             from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
             approvers = [
                 {

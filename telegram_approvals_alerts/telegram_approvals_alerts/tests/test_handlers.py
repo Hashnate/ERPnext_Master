@@ -222,13 +222,22 @@ def test_send_expense_approval_notification_skips_if_not_draft(mock_frappe_env):
 
 
 def test_doctype_settings_validation(mock_frappe_env):
-    """TelegramSettings.validate automatically populates the webhook_url."""
+    """TelegramSettings.validate automatically populates the webhook_url in Live (with token) and Mock Mode."""
     from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_settings.telegram_settings import TelegramSettings
 
-    settings = TelegramSettings("Telegram Settings")
-    settings.enabled = 1
-    settings.validate()
-    assert settings.webhook_url == "https://erp.example.com/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook"
+    settings_live = TelegramSettings("Telegram Settings")
+    settings_live.enabled = 1
+    settings_live.mock_mode = 0
+    settings_live.bot_token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ_12345"
+    settings_live.validate()
+    assert settings_live.webhook_url == "https://erp.example.com/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook"
+
+    settings_mock = TelegramSettings("Telegram Settings")
+    settings_mock.enabled = 1
+    settings_mock.mock_mode = 1
+    settings_mock.bot_token = ""
+    settings_mock.validate()
+    assert settings_mock.webhook_url == "https://erp.example.com/api/method/telegram_approvals_alerts.api.webhook.telegram_webhook"
 
 
 def test_doctype_user_mapping_validation():

@@ -75,16 +75,18 @@ def _resolve_mock_actor(
     if perm_field:
         filters[perm_field] = 1
 
+    from telegram_approvals_alerts.services.approval_service import is_erpnext_user_enabled
+
     rows = frappe.get_all(
         "Telegram User Mapping",
         filters=filters,
-        fields=["telegram_chat_id", "telegram_username"],
-        limit=1,
+        fields=["user", "telegram_chat_id", "telegram_username"],
     )
-    if rows:
-        return str(rows[0].get("telegram_chat_id") or DEFAULT_MOCK_CHAT_ID), str(
-            rows[0].get("telegram_username") or "mock_tester"
-        )
+    for row in rows:
+        if is_erpnext_user_enabled(row.get("user")):
+            return str(row.get("telegram_chat_id") or DEFAULT_MOCK_CHAT_ID), str(
+                row.get("telegram_username") or "mock_tester"
+            )
 
     return DEFAULT_MOCK_CHAT_ID, "mock_tester"
 

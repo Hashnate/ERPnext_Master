@@ -31,3 +31,13 @@ scheduler_events = {
         ],
     },
 }
+
+# Re-apply configured daily_summary_time after install/migrate so bench migrate does not reset it
+after_install = "telegram_approvals_alerts.tasks.daily_summary.sync_daily_summary_schedule"
+after_migrate = "telegram_approvals_alerts.tasks.daily_summary.sync_daily_summary_schedule"
+
+# Support /desk/telegram-approvals-alerts workspace URL across Frappe v15 (/app/) and v16+ (/desk/)
+before_request = [
+    "telegram_approvals_alerts.workspace_routing.redirect_legacy_desk_workspace",
+]
+
