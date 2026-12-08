@@ -11,6 +11,7 @@
   "repo_link",
   "branch",
   "status",
+  "force_install",
   "install_btn",
   "log"
  ],
@@ -48,6 +49,13 @@
    "label": "Status",
    "options": "Not Installed\nInstalling\nInstalled\nFailed",
    "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Pass --force to install-app to overwrite leftover DocTypes from a previous failed install.",
+   "fieldname": "force_install",
+   "fieldtype": "Check",
+   "label": "Force Install"
   },
   {
    "fieldname": "install_btn",

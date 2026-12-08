@@ -37,6 +37,12 @@ frappe.listview_settings["App Installer"] = {
 						label: __("Install Immediately"),
 						default: 1,
 					},
+					{
+						fieldname: "force_install",
+						fieldtype: "Check",
+						label: __("Force Install (--force)"),
+						default: 0,
+					},
 				],
 				primary_action_label: __("Add App"),
 				primary_action(values) {

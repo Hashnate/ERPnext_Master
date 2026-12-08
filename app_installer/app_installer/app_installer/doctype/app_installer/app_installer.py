@@ -64,10 +64,17 @@ class AppInstaller(Document):
 
 
 @frappe.whitelist(methods=["POST"])
-def add_new_app(app_name: str, repo_link: str, branch: str = "main", install_now: int | bool = 0) -> dict:
+def add_new_app(
+	app_name: str,
+	repo_link: str,
+	branch: str = "main",
+	install_now: int | bool = 0,
+	force_install: int | bool = 0,
+) -> dict:
 	"""Create (or update) an App Installer record and optionally queue installation."""
 	_ensure_access("create")
 	clean_app, clean_repo, clean_branch = validate_install_inputs(app_name, repo_link, branch or "main")
+	force_flag = 1 if frappe.utils.cint(force_install) else 0
 
 	if frappe.db.exists("App Installer", clean_app):
 		doc = frappe.get_doc("App Installer", clean_app)
@@ -76,6 +83,7 @@ def add_new_app(app_name: str, repo_link: str, branch: str = "main", install_now
 			frappe.throw(_("Installation is already in progress for {0}.").format(doc.app_name))
 		doc.repo_link = clean_repo
 		doc.branch = clean_branch
+		doc.force_install = force_flag
 		doc.save()
 	else:
 		doc = frappe.get_doc(
@@ -84,6 +92,7 @@ def add_new_app(app_name: str, repo_link: str, branch: str = "main", install_now
 				"app_name": clean_app,
 				"repo_link": clean_repo,
 				"branch": clean_branch,
+				"force_install": force_flag,
 				"status": "Not Installed",
 			}
 		)
@@ -172,12 +181,15 @@ def _run_install_job(app_doc_name: str) -> None:
 	if os.path.exists(app_dir):
 		logs.append(f"App directory already exists at {app_dir}; skipping get-app.\n")
 	else:
-		steps.append([bench_bin, "get-app", repo_link, "--branch", branch, "--skip-assets"])
+		steps.append([bench_bin, "get-app", app_name, repo_link, "--branch", branch, "--skip-assets"])
 
 	if app_name in frappe.get_installed_apps():
 		logs.append(f"App '{app_name}' is already installed on site '{site}'; skipping install-app.\n")
 	else:
-		steps.append([bench_bin, "--site", site, "install-app", app_name])
+		install_cmd = [bench_bin, "--site", site, "install-app", app_name]
+		if frappe.utils.cint(getattr(doc, "force_install", 0)):
+			install_cmd.append("--force")
+		steps.append(install_cmd)
 
 	steps.extend(
 		[
