@@ -355,12 +355,19 @@ def evaluate_attendance(attendance_doc, settings=None) -> dict[str, Any]:
 	created: dict[str, Any] = {"late_record": None, "overtime_record": None}
 
 	if cint(settings.enable_late_tracking) and shift_start_dt and in_time and not is_off_day:
+		shift_has_grace = (
+			shift_doc is not None
+			and getattr(shift_doc, "late_entry_grace_period", None) is not None
+			and (
+				cint(shift_doc.late_entry_grace_period) > 0
+				or cint(
+					getattr(shift_doc, "enable_late_entry_marking", getattr(shift_doc, "enable_late_entry", 0))
+				)
+			)
+		)
 		grace_minutes = (
 			cint(shift_doc.late_entry_grace_period)
-			if shift_doc
-			and cint(
-				getattr(shift_doc, "enable_late_entry_marking", getattr(shift_doc, "enable_late_entry", 0))
-			)
+			if shift_has_grace
 			else cint(settings.late_grace_minutes)
 		)
 		late_metrics = compute_late_metrics(shift_start_dt, in_time, grace_minutes=grace_minutes)

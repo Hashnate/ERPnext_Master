@@ -454,7 +454,15 @@ def sync_work_schedules_and_employees(
 	max_updated_at: str | None = None
 
 	for ws_emp in employees:
-		code = str(ws_emp["employeeCode"]).strip().upper()
+		raw_code = ws_emp.get("employeeCode") if isinstance(ws_emp, dict) else None
+		if not raw_code or not str(raw_code).strip():
+			frappe.log_error(
+				title="WorkSight Employee Sync Skipped",
+				message=f"Skipping invalid employee item missing employeeCode: {ws_emp!r}",
+			)
+			skipped += 1
+			continue
+		code = str(raw_code).strip().upper()
 		if ws_emp.get("updatedAt") and (max_updated_at is None or ws_emp["updatedAt"] > max_updated_at):
 			max_updated_at = ws_emp["updatedAt"]
 
@@ -494,29 +502,32 @@ def sync_work_schedules_and_employees(
 			if ws_emp.get("joiningDate"):
 				emp_doc.date_of_joining = ws_emp["joiningDate"]
 			emp_doc.status = target_status
+			if target_status == "Left" and not emp_doc.relieving_date:
+				emp_doc.relieving_date = ws_emp.get("relievingDate") or str(date.today())
 			emp_doc.save(ignore_permissions=True)
 			updated += 1
 		elif cint(settings.auto_create_missing_employees):
-			emp_doc = frappe.get_doc(
-				{
-					"doctype": "Employee",
-					"first_name": first_name,
-					"last_name": last_name,
-					"gender": "Prefer not to say",
-					"date_of_birth": "1995-01-01",
-					"date_of_joining": ws_emp.get("joiningDate") or str(date.today()),
-					"company": company,
-					"status": target_status,
-					"attendance_device_id": code,
-					"employee_number": code,
-					"company_email": ws_emp.get("email"),
-					"cell_number": ws_emp.get("phoneNumber"),
-					"department": dept_name,
-					"designation": desig_name,
-					"employment_type": emp_type,
-					"default_shift": shift_name,
-				}
-			)
+			emp_payload = {
+				"doctype": "Employee",
+				"first_name": first_name,
+				"last_name": last_name,
+				"gender": "Prefer not to say",
+				"date_of_birth": "1995-01-01",
+				"date_of_joining": ws_emp.get("joiningDate") or str(date.today()),
+				"company": company,
+				"status": target_status,
+				"attendance_device_id": code,
+				"employee_number": code,
+				"company_email": ws_emp.get("email"),
+				"cell_number": ws_emp.get("phoneNumber"),
+				"department": dept_name,
+				"designation": desig_name,
+				"employment_type": emp_type,
+				"default_shift": shift_name,
+			}
+			if target_status == "Left":
+				emp_payload["relieving_date"] = ws_emp.get("relievingDate") or str(date.today())
+			emp_doc = frappe.get_doc(emp_payload)
 			emp_doc.insert(ignore_permissions=True)
 			created += 1
 		else:

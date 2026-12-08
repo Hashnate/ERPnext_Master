@@ -58,6 +58,7 @@ def sync_record_to_additional_salary(
 		frappe.log_error(title="WorkSight Payroll Sync Skipped", message=f"{record.name}: {msg}")
 		return None
 
+	overwrite_val = cint(settings.overwrite_salary_structure_amount)
 	add_sal = frappe.get_doc(
 		{
 			"doctype": "Additional Salary",
@@ -66,17 +67,20 @@ def sync_record_to_additional_salary(
 			"salary_component": salary_component,
 			"payroll_date": record.attendance_date,
 			"amount": amount,
-			"overwrite_salary_structure_amount": cint(settings.overwrite_salary_structure_amount),
+			"overwrite_salary_structure_amount": overwrite_val,
 			"ref_doctype": record.doctype,
 			"ref_docname": record.name,
 		}
 	)
 	add_sal.insert(ignore_permissions=True)
+	if cint(getattr(add_sal, "overwrite_salary_structure_amount", 0)) != overwrite_val:
+		add_sal.db_set("overwrite_salary_structure_amount", overwrite_val)
 	if cint(settings.auto_submit_additional_salary):
 		add_sal.submit()
 
 	record.db_set("additional_salary", add_sal.name)
-	record.db_set("status", "Synced to Payroll")
+	if add_sal.docstatus == 1:
+		record.db_set("status", "Synced to Payroll")
 	return add_sal.name
 
 
@@ -87,6 +91,7 @@ def cancel_linked_additional_salary(record) -> None:
 		if add_sal.docstatus == 1:
 			add_sal.cancel()
 		elif add_sal.docstatus == 0:
+			record.db_set("additional_salary", None)
 			frappe.delete_doc("Additional Salary", add_sal.name, ignore_permissions=True)
 	record.db_set("status", "Cancelled")
 
