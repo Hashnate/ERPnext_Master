@@ -10,7 +10,7 @@
  "icon": "download",
  "idx": 0,
  "is_hidden": 0,
- "label": "App Installer",
+ "label": "App Installer Workspace",
  "links": [
   {
    "hidden": 0,
@@ -26,7 +26,7 @@
  "modified": "2026-12-04 15:25:00.000000",
  "modified_by": "Administrator",
  "module": "App Installer",
- "name": "App Installer",
+ "name": "App Installer Workspace",
  "number_cards": [],
  "owner": "Administrator",
  "parent_page": "",
@@ -47,5 +47,5 @@
    "type": "DocType"
   }
  ],
- "title": "App Installer"
+ "title": "App Installer Workspace"
 }
