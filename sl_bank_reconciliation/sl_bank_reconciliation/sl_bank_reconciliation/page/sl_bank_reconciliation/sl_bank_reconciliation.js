@@ -5,7 +5,11 @@ frappe.pages["sl-bank-reconciliation"].on_page_load = function (wrapper) {
 		single_column: true,
 	});
 
-	new SLBankReconciliationApp(page);
+	wrapper.sl_app = new SLBankReconciliationApp(page);
+};
+
+frappe.pages["sl-bank-reconciliation"].on_page_show = function (wrapper) {
+	wrapper.sl_app?.apply_route_options();
 };
 
 class SLBankReconciliationApp {
@@ -19,7 +23,27 @@ class SLBankReconciliationApp {
 		this.render_layout();
 		this.setup_controls();
 		this.load_supported_formats();
+		this.apply_route_options();
 		this.refresh_exceptions();
+	}
+
+	apply_route_options() {
+		const opts = frappe.route_options;
+		if (!opts) return;
+		frappe.route_options = null;
+
+		const set_company = opts.company
+			? Promise.resolve(this.field_group.set_value("company", opts.company))
+			: Promise.resolve();
+		set_company.then(() => {
+			if (opts.bank_account) {
+				this.field_group.set_value("bank_account", opts.bank_account);
+			}
+			if (opts.bank_name) {
+				this.field_group.set_value("bank_name", opts.bank_name);
+			}
+			this.refresh_exceptions();
+		});
 	}
 
 	setup_actions() {
@@ -28,9 +52,14 @@ class SLBankReconciliationApp {
 		this.page.add_inner_button(__("Bank Formats"), () =>
 			frappe.set_route("List", "SL Bank Statement Format")
 		);
-		this.page.add_inner_button(__("ERPNext Bank Reconciliation"), () =>
-			frappe.set_route("Form", "Bank Reconciliation Tool", "Bank Reconciliation Tool")
-		);
+		this.page.add_inner_button(__("ERPNext Bank Reconciliation"), () => {
+			const values = this.field_group?.get_values?.() || {};
+			frappe.route_options = {
+				...(values.company ? { company: values.company } : {}),
+				...(values.bank_account ? { bank_account: values.bank_account } : {}),
+			};
+			frappe.set_route("Form", "Bank Reconciliation Tool", "Bank Reconciliation Tool");
+		});
 	}
 
 	render_layout() {

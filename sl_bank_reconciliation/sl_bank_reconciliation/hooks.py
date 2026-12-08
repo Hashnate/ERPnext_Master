@@ -19,3 +19,14 @@ add_to_apps_screen = [
 
 after_install = "sl_bank_reconciliation.install.after_install"
 after_migrate = "sl_bank_reconciliation.install.after_migrate"
+
+doctype_js = {
+	"Bank Reconciliation Tool": [
+		"public/js/sl_bank_reconciliation_bridge.js",
+		"public/js/bank_reconciliation_tool.js",
+	],
+	"Bank Statement Import": [
+		"public/js/sl_bank_reconciliation_bridge.js",
+		"public/js/bank_statement_import.js",
+	],
+}
