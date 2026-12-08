@@ -2,9 +2,16 @@
 # For license information, please see license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+
+try:
+	from frappe.tests.utils import FrappeTestCase
+except ImportError:
+	import unittest
+
+	FrappeTestCase = unittest.TestCase
 
 from app_installer.app_installer.doctype.app_installer.app_installer import (
+	add_new_app,
 	enqueue_install,
 	validate_install_inputs,
 )
@@ -56,3 +63,27 @@ class TestAppInstaller(FrappeTestCase):
 				enqueue_install("nonexistent")
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_add_new_app_requires_permission(self):
+		frappe.set_user("Guest")
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				add_new_app("valid_app", "https://github.com/sivathees/repo", "main")
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_add_new_app_creates_record(self):
+		app_name = "test_sample_app"
+		if frappe.db.exists("App Installer", app_name):
+			frappe.delete_doc("App Installer", app_name, force=True)
+
+		result = add_new_app(
+			app_name=app_name,
+			repo_link="https://github.com/sivathees/test_sample_app/",
+			branch="main",
+			install_now=0,
+		)
+		self.assertEqual(result["name"], app_name)
+		self.assertEqual(result["status"], "Not Installed")
+		self.assertTrue(frappe.db.exists("App Installer", app_name))
+		frappe.delete_doc("App Installer", app_name, force=True)

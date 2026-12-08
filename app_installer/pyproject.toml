@@ -4,7 +4,7 @@ authors = [
     { name = "Hashnate", email = "sivathees@hashnate.com" }
 ]
 description = "Simple ERPNext App Installer for allowlisted GitHub repositories"
-requires-python = ">=3.10"
+requires-python = ">=3.7"
 readme = "README.md"
 dynamic = ["version"]
 dependencies = []

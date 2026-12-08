@@ -1,8 +1,11 @@
 # Copyright (c) 2026, Hashnate and contributors
 # For license information, please see license.txt
 
+from __future__ import annotations
+
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -17,8 +20,18 @@ BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 
 
 def has_app_permission() -> bool:
-	"""Restrict App Installer Desk access to System Manager."""
-	return "System Manager" in frappe.get_roles()
+	"""Allow App Installer Desk access for System Manager or roles with App Installer read permission."""
+	if "System Manager" in frappe.get_roles():
+		return True
+	return bool(frappe.has_permission("App Installer", "read"))
+
+
+def _ensure_access(ptype: str = "write", doc: Document | None = None) -> None:
+	"""Ensure the current user is System Manager or has the requested App Installer permission."""
+	if frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles():
+		return
+	if not frappe.has_permission("App Installer", ptype, doc=doc):
+		frappe.throw(_("You do not have permission to {0} App Installer.").format(ptype), frappe.PermissionError)
 
 
 def validate_install_inputs(app_name: str, repo_link: str, branch: str) -> tuple[str, str, str]:
@@ -51,11 +64,46 @@ class AppInstaller(Document):
 
 
 @frappe.whitelist(methods=["POST"])
+def add_new_app(app_name: str, repo_link: str, branch: str = "main", install_now: int | bool = 0) -> dict:
+	"""Create (or update) an App Installer record and optionally queue installation."""
+	_ensure_access("create")
+	clean_app, clean_repo, clean_branch = validate_install_inputs(app_name, repo_link, branch or "main")
+
+	if frappe.db.exists("App Installer", clean_app):
+		doc = frappe.get_doc("App Installer", clean_app)
+		_ensure_access("write", doc=doc)
+		if doc.status == "Installing":
+			frappe.throw(_("Installation is already in progress for {0}.").format(doc.app_name))
+		doc.repo_link = clean_repo
+		doc.branch = clean_branch
+		doc.save()
+	else:
+		doc = frappe.get_doc(
+			{
+				"doctype": "App Installer",
+				"app_name": clean_app,
+				"repo_link": clean_repo,
+				"branch": clean_branch,
+				"status": "Not Installed",
+			}
+		)
+		doc.insert()
+
+	frappe.db.commit()
+
+	if frappe.utils.cint(install_now):
+		return enqueue_install(doc.name)
+
+	return {"status": doc.status, "name": doc.name}
+
+
+@frappe.whitelist(methods=["POST"])
 def enqueue_install(name: str) -> dict:
-	"""Queue background installation for an App Installer record (System Manager only)."""
-	frappe.only_for("System Manager")
+	"""Queue background installation for an App Installer record."""
+	_ensure_access("write")
 
 	doc = frappe.get_doc("App Installer", name)
+	_ensure_access("write", doc=doc)
 	doc.app_name, doc.repo_link, doc.branch = validate_install_inputs(
 		doc.app_name, doc.repo_link, doc.branch
 	)
@@ -80,9 +128,18 @@ def enqueue_install(name: str) -> dict:
 
 
 def _get_bench_executable() -> str:
-	"""Locate the bench CLI binary inside the active virtualenv or PATH."""
-	venv_bench = os.path.join(os.path.dirname(sys.executable), "bench")
-	return venv_bench if os.path.isfile(venv_bench) else "bench"
+	"""Locate the bench CLI binary inside the active virtualenv, PATH, or common locations."""
+	candidates = [
+		os.path.join(os.path.dirname(sys.executable), "bench"),
+		shutil.which("bench"),
+		os.path.expanduser("~/.local/bin/bench"),
+		"/usr/local/bin/bench",
+		"/usr/bin/bench",
+	]
+	for candidate in candidates:
+		if candidate and os.path.isfile(candidate):
+			return candidate
+	return "bench"
 
 
 def _run_step(cmd: list[str], cwd: str, logs: list[str]) -> bool:
