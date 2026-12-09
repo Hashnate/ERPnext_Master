@@ -11,8 +11,15 @@ except ImportError:
 	FrappeTestCase = unittest.TestCase
 
 from app_installer.app_installer.doctype.app_installer.app_installer import (
+	PROTECTED_CORE_APPS,
+	_normalize_github_url,
+	_parse_version_from_init,
 	add_new_app,
+	check_updates,
 	enqueue_install,
+	enqueue_uninstall,
+	enqueue_update,
+	sync_installed_apps,
 	validate_install_inputs,
 )
 
@@ -87,3 +94,39 @@ class TestAppInstaller(FrappeTestCase):
 		self.assertEqual(result["status"], "Not Installed")
 		self.assertTrue(frappe.db.exists("App Installer", app_name))
 		frappe.delete_doc("App Installer", app_name, force=True)
+
+	def test_parse_version_and_normalize_github_url(self):
+		self.assertEqual(_parse_version_from_init('__version__ = "1.2.3"\n'), "1.2.3")
+		self.assertEqual(_parse_version_from_init("__version__ = '0.0.1'"), "0.0.1")
+		self.assertEqual(_parse_version_from_init("no version here"), "")
+		self.assertEqual(
+			_normalize_github_url("git@github.com:JeeshanAakila/erpnext_master.git"),
+			"https://github.com/JeeshanAakila/erpnext_master.git",
+		)
+
+	def test_update_endpoints_require_permission(self):
+		frappe.set_user("Guest")
+		try:
+			for fn in (check_updates, sync_installed_apps):
+				with self.assertRaises(frappe.PermissionError):
+					fn()
+			with self.assertRaises(frappe.PermissionError):
+				enqueue_update("nonexistent")
+			with self.assertRaises(frappe.PermissionError):
+				enqueue_uninstall("nonexistent")
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_protected_core_apps_cannot_be_uninstalled(self):
+		for core_app in ("frappe", "erpnext", "app_installer"):
+			self.assertIn(core_app, PROTECTED_CORE_APPS)
+			created = False
+			if not frappe.db.exists("App Installer", core_app):
+				add_new_app(core_app, f"https://github.com/frappe/{core_app}.git", "main", install_now=0)
+				created = True
+			try:
+				with self.assertRaises(frappe.ValidationError):
+					enqueue_uninstall(core_app)
+			finally:
+				if created:
+					frappe.delete_doc("App Installer", core_app, force=True)

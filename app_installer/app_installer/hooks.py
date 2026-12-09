@@ -29,3 +29,9 @@ add_to_apps_screen = [
 		"has_permission": "app_installer.app_installer.doctype.app_installer.app_installer.has_app_permission",
 	}
 ]
+
+scheduler_events = {
+	"hourly": [
+		"app_installer.app_installer.doctype.app_installer.app_installer.check_all_updates_scheduled",
+	]
+}

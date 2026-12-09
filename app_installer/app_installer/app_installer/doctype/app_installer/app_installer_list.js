@@ -6,6 +6,41 @@ frappe.listview_settings["App Installer"] = {
 		if (!frappe.model.can_create("App Installer")) {
 			return;
 		}
+		listview.page.add_inner_button(__("Check Updates"), () => {
+			frappe.call({
+				method: "app_installer.app_installer.doctype.app_installer.app_installer.check_updates",
+				freeze: true,
+				freeze_message: __("Checking GitHub for updates..."),
+				callback(r) {
+					if (!r.exc && r.message) {
+						const count = r.message.updates_available || 0;
+						frappe.show_alert({
+							message: count
+								? __("{0} app update(s) available.", [count])
+								: __("All checked apps are up to date."),
+							indicator: count ? "blue" : "green",
+						});
+						listview.refresh();
+					}
+				},
+			});
+		});
+		listview.page.add_inner_button(__("Sync Installed Apps"), () => {
+			frappe.call({
+				method: "app_installer.app_installer.doctype.app_installer.app_installer.sync_installed_apps",
+				freeze: true,
+				freeze_message: __("Syncing installed apps and versions..."),
+				callback(r) {
+					if (!r.exc && r.message) {
+						frappe.show_alert({
+							message: __("Synced {0} installed app(s).", [r.message.synced || 0]),
+							indicator: "green",
+						});
+						listview.refresh();
+					}
+				},
+			});
+		});
 		listview.page.add_inner_button(__("Add New App"), () => {
 			const dialog = new frappe.ui.Dialog({
 				title: __("Add New App"),
@@ -67,35 +102,55 @@ frappe.listview_settings["App Installer"] = {
 			dialog.show();
 		});
 	},
+	add_fields: ["status", "update_status", "installed_version", "available_version", "commits_behind"],
 	get_indicator(doc) {
+		if (doc.update_status === "Updating") {
+			return [__("Updating"), "orange", "update_status,=,Updating"];
+		}
+		if (doc.update_status === "Update Available") {
+			const ver = doc.available_version || doc.installed_version || "";
+			const label = ver ? __("Update Available ({0})", [ver]) : __("Update Available");
+			return [label, "blue", "update_status,=,Update Available"];
+		}
 		const map = {
 			"Not Installed": [__("Not Installed"), "gray", "status,=,Not Installed"],
 			Installing: [__("Installing"), "orange", "status,=,Installing"],
 			Installed: [__("Installed"), "green", "status,=,Installed"],
+			Uninstalling: [__("Uninstalling"), "orange", "status,=,Uninstalling"],
 			Failed: [__("Failed"), "red", "status,=,Failed"],
 		};
 		return map[doc.status] || [__(doc.status || "Not Installed"), "gray"];
 	},
 	button: {
 		show(doc) {
-			return doc.status !== "Installing";
+			return doc.status !== "Installing" && doc.status !== "Uninstalling" && doc.update_status !== "Updating";
 		},
-		get_label() {
-			return __("Install");
+		get_label(doc) {
+			return doc.update_status === "Update Available" ? __("Update") : __("Install");
 		},
 		get_description(doc) {
-			return __("Install {0}", [doc.app_name]);
+			return doc.update_status === "Update Available"
+				? __("Update {0} to {1}", [doc.app_name, doc.available_version || "latest"])
+				: __("Install {0}", [doc.app_name]);
 		},
 		action(doc) {
+			const is_update = doc.update_status === "Update Available";
+			const method = is_update
+				? "app_installer.app_installer.doctype.app_installer.app_installer.enqueue_update"
+				: "app_installer.app_installer.doctype.app_installer.app_installer.enqueue_install";
 			frappe.call({
-				method: "app_installer.app_installer.doctype.app_installer.app_installer.enqueue_install",
+				method,
 				args: { name: doc.name },
 				freeze: true,
-				freeze_message: __("Queuing installation for {0}...", [doc.app_name]),
+				freeze_message: is_update
+					? __("Queuing update for {0}...", [doc.app_name])
+					: __("Queuing installation for {0}...", [doc.app_name]),
 				callback(r) {
 					if (!r.exc) {
 						frappe.show_alert({
-							message: __("Installation started for {0}.", [doc.app_name]),
+							message: is_update
+								? __("Update started for {0}.", [doc.app_name])
+								: __("Installation started for {0}.", [doc.app_name]),
 							indicator: "blue",
 						});
 						cur_list.refresh();

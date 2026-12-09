@@ -12,7 +12,17 @@
   "branch",
   "status",
   "force_install",
+  "version_section",
+  "installed_version",
+  "available_version",
+  "update_status",
+  "commits_behind",
+  "last_checked",
+  "latest_commit_summary",
+  "actions_section",
   "install_btn",
+  "update_btn",
+  "uninstall_btn",
   "log"
  ],
  "fields": [
@@ -47,7 +57,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Not Installed\nInstalling\nInstalled\nFailed",
+   "options": "Not Installed\nInstalling\nInstalled\nUninstalling\nFailed",
    "read_only": 1
   },
   {
@@ -58,9 +68,71 @@
    "label": "Force Install"
   },
   {
+   "fieldname": "version_section",
+   "fieldtype": "Section Break",
+   "label": "Version & Updates"
+  },
+  {
+   "fieldname": "installed_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Installed Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "available_version",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Available Version",
+   "read_only": 1
+  },
+  {
+   "default": "Unknown",
+   "fieldname": "update_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Update Status",
+   "options": "Unknown\nUp to Date\nUpdate Available\nUpdating",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "commits_behind",
+   "fieldtype": "Int",
+   "label": "Commits Behind",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_checked",
+   "fieldtype": "Datetime",
+   "label": "Last Checked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "latest_commit_summary",
+   "fieldtype": "Small Text",
+   "label": "Latest Remote Commit",
+   "read_only": 1
+  },
+  {
+   "fieldname": "actions_section",
+   "fieldtype": "Section Break"
+  },
+  {
    "fieldname": "install_btn",
    "fieldtype": "Button",
    "label": "Install"
+  },
+  {
+   "fieldname": "update_btn",
+   "fieldtype": "Button",
+   "label": "Update App"
+  },
+  {
+   "depends_on": "eval:doc.status=='Installed'",
+   "fieldname": "uninstall_btn",
+   "fieldtype": "Button",
+   "label": "Uninstall"
   },
   {
    "fieldname": "log",
