@@ -1,0 +1,48 @@
+name: Bump Patch Version
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  bump-version:
+    if: "!contains(github.event.head_commit.message, '[skip ci]') && github.actor != 'github-actions[bot]'"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bump patch version in __init__.py
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          import re
+
+          init_file = pathlib.Path("erpnext_sri_lanka/__init__.py")
+          text = init_file.read_text(encoding="utf-8")
+          pattern = re.compile(r'(__version__\s*=\s*["\'])(\d+)\.(\d+)\.(\d+)(["\'])')
+          new_text, count = pattern.subn(
+              lambda m: f"{m.group(1)}{m.group(2)}.{m.group(3)}.{int(m.group(4)) + 1}{m.group(5)}",
+              text,
+              count=1,
+          )
+          if count:
+              init_file.write_text(new_text, encoding="utf-8")
+              print(f"Bumped version in {init_file}")
+          EOF
+
+      - name: Commit and push version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain)" ]; then
+            git add erpnext_sri_lanka/__init__.py
+            git commit -m "chore: bump patch version [skip ci]"
+            git push
+          else
+            echo "No version change to commit."
+          fi
