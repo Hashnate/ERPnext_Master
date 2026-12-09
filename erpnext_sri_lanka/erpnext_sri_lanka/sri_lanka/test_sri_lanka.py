@@ -1027,6 +1027,53 @@ class TestSriLankaMetadataJSON(unittest.TestCase):
 		with self.assertRaises(frappe.ValidationError):
 			validate_sri_lanka_branch_code("12")
 
+	def test_generate_payroll_bank_file_requires_bank_account(self):
+		from erpnext_sri_lanka.sri_lanka.bank_payment import generate_payroll_bank_file
+
+		orig_exists = frappe.db.exists
+		orig_get_doc = getattr(frappe, "get_doc", None)
+		orig_get_region = frappe.get_region if hasattr(frappe, "get_region") else None
+		try:
+			pe = frappe._dict(
+				name="HR-PRUN-2026-00001",
+				docstatus=1,
+				company="Lanka Tech Pvt Ltd",
+				payment_account="Commercial Bank - testing",
+				bank_account="",
+			)
+			pe.check_permission = lambda *a, **kw: None
+			frappe.db.exists = lambda dt, name=None: True
+			frappe.get_doc = lambda dt, name=None: pe
+			with self.assertRaises(frappe.ValidationError):
+				generate_payroll_bank_file("HR-PRUN-2026-00001", "SLIPS")
+		finally:
+			frappe.db.exists = orig_exists
+			frappe.get_doc = orig_get_doc
+			if orig_get_region is not None:
+				frappe.get_region = orig_get_region
+
+	def test_validate_employee_sri_lanka_fields_warns_missing_ids(self):
+		from erpnext_sri_lanka.sri_lanka.payroll import validate_employee_sri_lanka_fields
+
+		messages = []
+		orig_msgprint = frappe.msgprint
+		try:
+			frappe.msgprint = lambda msg, **kw: messages.append(msg)
+			doc = frappe._dict(company="Lanka Tech Pvt Ltd", nic_number="", epf_number="")
+			validate_employee_sri_lanka_fields(doc)
+			self.assertEqual(len(messages), 1)
+			self.assertIn("NIC Number", messages[0])
+			self.assertIn("EPF Member No.", messages[0])
+		finally:
+			frappe.msgprint = orig_msgprint
+
+	def test_vat_return_execute_handles_cleared_company_filter(self):
+		from erpnext_sri_lanka.sri_lanka.report.vat_return.vat_return import execute
+
+		cols, data = execute({"company": "", "from_date": "2026-12-01", "to_date": "2026-12-31"})
+		self.assertTrue(len(cols) > 0)
+		self.assertEqual(data, [])
+
 
 if __name__ == "__main__":
 	unittest.main()

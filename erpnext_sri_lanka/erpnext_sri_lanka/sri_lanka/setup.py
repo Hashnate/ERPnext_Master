@@ -637,6 +637,38 @@ def after_install_sri_lanka():
 	after_migrate_sri_lanka()
 
 
+def upgrade_legacy_apit_slabs():
+	"""Upgrade untouched legacy 100k-threshold APIT slabs to include post-2025-04-01 150k slabs."""
+	from frappe.utils import flt
+
+	if not frappe.db.exists("DocType", "Sri Lanka Payroll Settings"):
+		return
+
+	for name in frappe.get_all("Sri Lanka Payroll Settings", pluck="name"):
+		doc = frappe.get_doc("Sri Lanka Payroll Settings", name)
+		slabs = list(doc.get("apit_slabs") or [])
+		if not slabs:
+			continue
+		has_dates = any(s.get("effective_from") or s.get("effective_to") for s in slabs)
+		if has_dates:
+			continue
+		if len(slabs) == 7 and flt(slabs[0].from_amount) == 0 and flt(slabs[0].to_amount) == 100000:
+			for row in slabs:
+				row.effective_to = "2025-03-31"
+			for new_slab in DEFAULT_MONTHLY_APIT_SLABS:
+				doc.append(
+					"apit_slabs",
+					{
+						"effective_from": "2025-04-01",
+						"from_amount": new_slab["from_amount"],
+						"to_amount": new_slab["to_amount"],
+						"tax_rate": new_slab["tax_rate"],
+					},
+				)
+			doc.flags.ignore_permissions = True
+			doc.save()
+
+
 def after_migrate_sri_lanka():
 	"""Keep Sri Lanka UI links, components, and print formats intact after bench migrate."""
 	from erpnext_sri_lanka.sri_lanka.vat_core import after_migrate_vat
@@ -653,3 +685,4 @@ def after_migrate_sri_lanka():
 	seed_salary_components()
 	ensure_salary_slip_print_format()
 	sync_sri_lanka_ui()
+	upgrade_legacy_apit_slabs()

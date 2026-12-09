@@ -14,7 +14,11 @@ from erpnext_sri_lanka.sri_lanka.vat_core import (
 
 
 def execute(filters=None):
-	filters = validate_vat_report_filters(filters, _("VAT Return"))
+	raw_filters = frappe._dict(filters or {})
+	if not raw_filters.get("company") or not raw_filters.get("from_date") or not raw_filters.get("to_date"):
+		return get_columns(), []
+
+	filters = validate_vat_report_filters(raw_filters, _("VAT Return"))
 
 	columns = get_columns()
 	data = get_data(filters)

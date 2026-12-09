@@ -799,6 +799,20 @@ def validate_employee_sri_lanka_fields(doc, method=None):
 		return
 	if doc.get("nic_number"):
 		doc.nic_number = validate_sri_lanka_nic(doc.nic_number)
+
+	missing_ids = []
+	if not (doc.get("nic_number") or "").strip():
+		missing_ids.append(_("NIC Number"))
+	if not (doc.get("epf_number") or "").strip():
+		missing_ids.append(_("EPF Member No."))
+	if missing_ids:
+		frappe.msgprint(
+			_("Warning: Employee is missing Sri Lanka statutory identifier(s) required for EPF/ETF/APIT filing: {0}").format(
+				", ".join(missing_ids)
+			),
+			title=_("Missing Statutory Identifiers"),
+			indicator="orange",
+		)
 	if doc.get("bank_ac_no") or doc.get("sri_lanka_bank_code") or doc.get("sri_lanka_branch_code"):
 		from erpnext_sri_lanka.sri_lanka.bank_payment import (
 			validate_sri_lanka_bank_account_no,

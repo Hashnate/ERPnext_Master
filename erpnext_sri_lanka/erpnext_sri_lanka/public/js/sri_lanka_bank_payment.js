@@ -68,3 +68,24 @@ register_sri_lanka_bank_button(
 	"payroll_entry_name",
 	(frm) => frm.doc.docstatus === 1 && Boolean(frm.doc.payment_account)
 );
+
+frappe.ui.form.on("Payroll Entry", {
+	refresh: function (frm) {
+		if (!frm.doc.company || !frm.fields_dict.bank_account) {
+			return;
+		}
+		frappe.db.get_value("Company", frm.doc.company, "country", (r) => {
+			if (r && r.country === "Sri Lanka") {
+				frm.set_df_property("bank_account", "reqd", 1);
+			}
+		});
+	},
+	company: function (frm) {
+		if (!frm.doc.company || !frm.fields_dict.bank_account) {
+			return;
+		}
+		frappe.db.get_value("Company", frm.doc.company, "country", (r) => {
+			frm.set_df_property("bank_account", "reqd", r && r.country === "Sri Lanka" ? 1 : 0);
+		});
+	},
+});

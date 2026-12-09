@@ -429,15 +429,10 @@ def generate_payroll_bank_file(payroll_entry_name: str, bank_format: str = "SLIP
 	if not pe.get("payment_account"):
 		frappe.throw(_("Please select a Payment Account on Payroll Entry {0}.").format(pe.name))
 
-	company_bank_account = frappe.db.get_value(
-		"Bank Account",
-		{"account": pe.payment_account, "is_company_account": 1},
-		"name",
-	)
-	if not company_bank_account:
-		frappe.throw(
-			_("No Company Bank Account is linked to Payment Account {0}.").format(pe.payment_account)
-		)
+	if not pe.get("bank_account"):
+		frappe.throw(_("Please select a Bank Account on Payroll Entry {0}.").format(pe.name))
+
+	company_bank_account = pe.get("bank_account")
 
 	header = _get_company_bank_header(
 		company=pe.company,
