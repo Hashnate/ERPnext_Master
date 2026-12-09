@@ -22,7 +22,7 @@ Covers:
 
 import datetime
 import http.cookiejar
-import http.server
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import sys
@@ -794,7 +794,7 @@ def main() -> None:
         def check_http_429_rate_limit():
             from telegram_approvals_alerts.services import telegram_service
 
-            class _RateLimitHandler(http.server.BaseHTTPRequestHandler):
+            class _RateLimitHandler(BaseHTTPRequestHandler):
                 def do_POST(self):
                     body = json.dumps(
                         {"ok": False, "error_code": 429, "description": "Too Many Requests: retry after 30"}
@@ -808,7 +808,7 @@ def main() -> None:
                 def log_message(self, format, *args):
                     pass
 
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RateLimitHandler)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), _RateLimitHandler)
             port = server.server_address[1]
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
