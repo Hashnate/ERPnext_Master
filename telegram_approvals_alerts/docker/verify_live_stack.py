@@ -18,6 +18,7 @@ import http.cookiejar
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -27,17 +28,107 @@ if _DOCKER_DIR not in sys.path:
 
 from bootstrap_tester_data import assign_expense_claim_cost_center, ensure_company_cost_center
 
+ALLOWED_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Prevent urllib from silently auto-following redirects so each hop can be validated."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 
 class _HttpSession:
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
+        self.no_redirect_opener = urllib.request.build_opener(
+            urllib.request.HTTPCookieProcessor(self.jar),
+            _NoRedirectHandler(),
+        )
+
+    def get_with_redirects(
+        self,
+        path: str,
+        *,
+        allowed_redirect_codes: tuple[int, ...] = ALLOWED_REDIRECT_CODES,
+        max_redirects: int = 5,
+    ) -> dict:
+        """
+        Perform a GET request and follow only legitimate same-origin redirects.
+
+        Rejects missing Location headers, disallowed redirect status codes,
+        off-origin/scheme changes, and redirect loops instead of blindly accepting
+        arbitrary HTTP statuses.
+        """
+        base_parts = urllib.parse.urlparse(self.base_url)
+        current_url = urllib.parse.urljoin(f"{self.base_url}/", path.lstrip("/")) if not path.startswith(("http://", "https://")) else path
+        hops = []
+
+        for _ in range(max_redirects + 1):
+            req = urllib.request.Request(current_url, method="GET")
+            try:
+                with self.no_redirect_opener.open(req, timeout=30) as resp:
+                    return {
+                        "status": resp.getcode(),
+                        "url": resp.geturl(),
+                        "body": resp.read().decode("utf-8", errors="replace"),
+                        "hops": hops,
+                    }
+            except urllib.error.HTTPError as err:
+                code = err.code
+                headers = err.headers or {}
+                body = err.read().decode("utf-8", errors="replace")
+
+                if code in (300, 301, 302, 303, 307, 308):
+                    if code not in allowed_redirect_codes:
+                        raise AssertionError(
+                            f"Disallowed HTTP {code} redirect from {current_url} "
+                            f"(allowed: {allowed_redirect_codes})"
+                        ) from err
+
+                    location = (headers.get("Location") or headers.get("location") or "").strip()
+                    if not location:
+                        raise AssertionError(
+                            f"HTTP {code} redirect from {current_url} missing Location header "
+                            f"(body_len={len(body)})"
+                        ) from err
+
+                    next_url = urllib.parse.urljoin(current_url, location)
+                    next_parts = urllib.parse.urlparse(next_url)
+                    if (next_parts.scheme, next_parts.netloc) != (base_parts.scheme, base_parts.netloc):
+                        raise AssertionError(
+                            f"Refusing off-origin redirect from {current_url} to {next_url}"
+                        ) from err
+
+                    hops.append(
+                        {
+                            "status": code,
+                            "url": current_url,
+                            "location": location,
+                            "resolved_url": next_url,
+                        }
+                    )
+                    if len(hops) > max_redirects:
+                        raise AssertionError(
+                            f"Exceeded max redirects ({max_redirects}) from {path}: {hops}"
+                        ) from err
+                    current_url = next_url
+                    continue
+
+                return {
+                    "status": code,
+                    "url": current_url,
+                    "body": body,
+                    "hops": hops,
+                }
+
+        raise AssertionError(f"Exceeded max redirects ({max_redirects}) from {path}: {hops}")
 
     def get(self, path: str) -> tuple[int, str]:
-        req = urllib.request.Request(f"{self.base_url}{path}", method="GET")
-        with self.opener.open(req, timeout=30) as resp:
-            return resp.getcode(), resp.read().decode("utf-8", errors="replace")
+        res = self.get_with_redirects(path)
+        return res["status"], res["body"]
 
     def get_json(self, path: str) -> dict:
         code, body = self.get(path)
@@ -56,6 +147,95 @@ class _HttpSession:
             body = resp.read().decode("utf-8", errors="replace")
             assert resp.getcode() == 200, f"POST {path} returned {resp.getcode()}: {body}"
             return json.loads(body)
+
+
+def _assert_desk_workspace_html(body: str, route_label: str) -> None:
+    """Verify the Desk SPA HTML page loaded with Telegram Approvals Alerts workspace."""
+    assert "<html" in body.lower(), f"{route_label} did not return HTML"
+    assert "window.app = true" in body, f"{route_label} missing Frappe Desk SPA marker (window.app = true)"
+    assert "frappe.boot" in body, f"{route_label} missing Frappe Desk boot payload"
+    assert "Telegram Approvals Alerts" in body, (
+        f"{route_label} boot payload missing 'Telegram Approvals Alerts' workspace"
+    )
+
+
+def verify_workspace_and_routes(http: _HttpSession, frappe) -> dict:
+    """
+    Verify the Telegram Approvals Alerts Workspace DocType, canonical Desk route,
+    legacy /desk/ redirect (on Frappe < 16), final response URL, and Desk page API.
+    """
+    assert frappe.db.exists("Workspace", "Telegram Approvals Alerts"), "Telegram Approvals Alerts Workspace missing"
+    ws_doc = frappe.get_doc("Workspace", "Telegram Approvals Alerts")
+    expected_doctypes = {"Telegram Settings", "Telegram User Mapping", "Telegram Log"}
+    shortcut_targets = {s.link_to for s in (ws_doc.shortcuts or [])}
+    assert expected_doctypes.issubset(shortcut_targets), (
+        f"Workspace shortcuts missing expected DocTypes: {shortcut_targets}"
+    )
+
+    version_str = str(getattr(frappe, "__version__", "") or "")
+    first_part = version_str.split(".", 1)[0]
+    major_version = int(first_part) if first_part.isdigit() else 15
+    canonical_path = "/app/telegram-approvals-alerts" if major_version < 16 else "/desk/telegram-approvals-alerts"
+
+    # 1. Canonical Desk route must serve HTTP 200 directly without redirecting (e.g. to /login)
+    canonical_res = http.get_with_redirects(canonical_path, allowed_redirect_codes=())
+    assert canonical_res["status"] == 200, (
+        f"Canonical workspace route {canonical_path} returned HTTP {canonical_res['status']}"
+    )
+    final_canonical_path = urllib.parse.urlparse(canonical_res["url"]).path.rstrip("/")
+    assert final_canonical_path == canonical_path, (
+        f"Expected final URL path {canonical_path}, got {canonical_res['url']}"
+    )
+    _assert_desk_workspace_html(canonical_res["body"], canonical_path)
+
+    # 2. On Frappe < v16, /desk/telegram-approvals-alerts must legitimately 301-redirect to /app/telegram-approvals-alerts
+    desk_hops = []
+    if major_version < 16:
+        desk_res = http.get_with_redirects(
+            "/desk/telegram-approvals-alerts",
+            allowed_redirect_codes=(301, 302, 307, 308),
+        )
+        desk_hops = desk_res["hops"]
+        assert len(desk_hops) == 1, f"Expected single redirect from /desk/telegram-approvals-alerts, got {desk_hops}"
+        assert desk_hops[0]["status"] == 301, (
+            f"Expected HTTP 301 redirect from /desk/telegram-approvals-alerts, got {desk_hops[0]}"
+        )
+        hop_target_path = urllib.parse.urlparse(desk_hops[0]["resolved_url"]).path.rstrip("/")
+        assert hop_target_path == canonical_path, (
+            f"Expected /desk/telegram-approvals-alerts to redirect to {canonical_path}, got {desk_hops[0]['resolved_url']}"
+        )
+        assert desk_res["status"] == 200, (
+            f"Redirected workspace route returned HTTP {desk_res['status']} at {desk_res['url']}"
+        )
+        final_desk_path = urllib.parse.urlparse(desk_res["url"]).path.rstrip("/")
+        assert final_desk_path == canonical_path, (
+            f"Expected final redirected URL path {canonical_path}, got {desk_res['url']}"
+        )
+        _assert_desk_workspace_html(desk_res["body"], "/desk/telegram-approvals-alerts")
+
+    # 3. Authenticated Desk Workspace API checks
+    sidebar_res = http.get_json("/api/method/frappe.desk.desktop.get_workspace_sidebar_items")["message"]
+    sidebar_names = {p.get("name") for p in (sidebar_res.get("pages") or [])}
+    assert "Telegram Approvals Alerts" in sidebar_names, (
+        f"'Telegram Approvals Alerts' missing from Desk sidebar pages: {sorted(sidebar_names)}"
+    )
+
+    page_arg = urllib.parse.quote(
+        json.dumps({"name": "Telegram Approvals Alerts", "title": "Telegram Approvals Alerts", "public": 1})
+    )
+    desktop_page = http.get_json(f"/api/method/frappe.desk.desktop.get_desktop_page?page={page_arg}")["message"]
+    api_shortcuts = {s.get("link_to") for s in ((desktop_page.get("shortcuts") or {}).get("items") or [])}
+    assert expected_doctypes.issubset(api_shortcuts), (
+        f"Desk get_desktop_page shortcuts missing expected DocTypes: {api_shortcuts}"
+    )
+
+    return {
+        "canonical_path": canonical_path,
+        "final_url": canonical_res["url"],
+        "desk_hops": desk_hops,
+        "shortcuts": sorted(shortcut_targets),
+        "api_shortcuts": sorted(api_shortcuts),
+    }
 
 
 def _reload_fresh(frappe, doctype: str, name: str):
@@ -328,16 +508,12 @@ def main() -> None:
             f"{len(logs_res['telegram_log_records'])} Telegram Log records."
         )
 
-        # 8. Workspace & /desk/telegram-approvals-alerts routing (BUG-TAA-003)
-        assert frappe.db.exists("Workspace", "Telegram Approvals Alerts"), "Telegram Approvals Alerts Workspace missing"
-        ws_doc = frappe.get_doc("Workspace", "Telegram Approvals Alerts")
-        shortcut_targets = {s.link_to for s in (ws_doc.shortcuts or [])}
-        assert {"Telegram Settings", "Telegram User Mapping", "Telegram Log"}.issubset(shortcut_targets), (
-            f"Workspace shortcuts missing expected DocTypes: {shortcut_targets}"
+        # 8. Workspace, canonical /app/ route, and /desk/ redirect verification (BUG-TAA-003)
+        ws_info = verify_workspace_and_routes(http, frappe)
+        print(
+            f"[verify] Workspace and Desk routing verified: canonical={ws_info['canonical_path']}, "
+            f"hops={len(ws_info['desk_hops'])}, shortcuts={ws_info['shortcuts']}"
         )
-        ws_code, _ = http.get("/desk/telegram-approvals-alerts")
-        assert ws_code == 200, f"/desk/telegram-approvals-alerts returned HTTP {ws_code}"
-        print("[verify] Workspace and /desk/telegram-approvals-alerts route verified.")
 
         # 9. Webhook empty & malformed JSON -> HTTP 400 without traceback (TAA-TC-063)
         for bad_label, bad_bytes in (("empty", b""), ("malformed", b"{invalid_json")):

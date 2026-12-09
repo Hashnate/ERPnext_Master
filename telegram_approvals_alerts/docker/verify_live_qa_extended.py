@@ -35,14 +35,10 @@ if _DOCKER_DIR not in sys.path:
     sys.path.insert(0, _DOCKER_DIR)
 
 from bootstrap_tester_data import assign_expense_claim_cost_center, ensure_company_cost_center
+from verify_live_stack import _HttpSession as _BaseHttpSession, verify_workspace_and_routes
 
 
-class _HttpSession:
-    def __init__(self, base_url: str):
-        self.base_url = base_url.rstrip("/")
-        self.jar = http.cookiejar.CookieJar()
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
-
+class _HttpSession(_BaseHttpSession):
     def request(self, method: str, path: str, payload=None, headers=None) -> tuple[int, str]:
         req_headers = dict(headers or {})
         data = None
@@ -290,13 +286,12 @@ def main() -> None:
         # 3. BUG-TAA-003 (TAA-TC-001): Workspace routes & shortcuts
         # ----------------------------------------------------------------------
         def check_bug_taa_003():
-            for route in ("/desk/telegram-approvals-alerts", "/app/telegram-approvals-alerts"):
-                code, _ = http.get(route)
-                assert code == 200, f"{route} returned HTTP {code}"
-            ws = frappe.get_doc("Workspace", "Telegram Approvals Alerts")
-            targets = {s.link_to for s in (ws.shortcuts or [])}
-            assert {"Telegram Settings", "Telegram User Mapping", "Telegram Log"}.issubset(targets)
-            return f"Routes /desk/ and /app/ returned HTTP 200; shortcuts={sorted(targets)}"
+            ws_info = verify_workspace_and_routes(http, frappe)
+            return (
+                f"Canonical {ws_info['canonical_path']} HTTP 200; "
+                f"/desk/ 301->/app/ verified ({len(ws_info['desk_hops'])} hop); "
+                f"shortcuts={ws_info['shortcuts']}"
+            )
 
         record("BUG-TAA-003 / TAA-TC-001", "Workspace route and shortcuts accessible", check_bug_taa_003)
 

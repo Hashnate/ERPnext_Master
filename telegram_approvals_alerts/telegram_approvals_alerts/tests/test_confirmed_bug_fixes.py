@@ -8,8 +8,11 @@ Automated verification tests for confirmed defects:
 """
 
 import datetime
+import http.server
+import importlib.util
 import io
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -38,7 +41,10 @@ from telegram_approvals_alerts.telegram_approvals_alerts.doctype.telegram_settin
     TelegramSettings,
 )
 from telegram_approvals_alerts.tests.conftest import MockFrappeDoc
-from telegram_approvals_alerts.workspace_routing import redirect_legacy_desk_workspace
+from telegram_approvals_alerts.workspace_routing import (
+    get_canonical_workspace_path,
+    redirect_legacy_desk_workspace,
+)
 from telegram_approvals_alerts.wsgi import WebhookJsonNormalizationMiddleware
 
 
@@ -256,9 +262,21 @@ def test_bug_taa_003_workspace_json_and_shortcuts():
     assert {"Telegram Settings", "Telegram User Mapping", "Telegram Log"}.issubset(link_targets)
 
 
+def _load_verify_live_stack_module():
+    script_path = Path(__file__).resolve().parent.parent.parent / "docker" / "verify_live_stack.py"
+    spec = importlib.util.spec_from_file_location("verify_live_stack_under_test", script_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def test_bug_taa_003_workspace_desk_url_routing(mock_frappe_env):
-    """/desk/telegram-approvals-alerts redirects to /app/telegram-approvals-alerts on Frappe <16 and passes through on v16+."""
-    assert "telegram_approvals_alerts.workspace_routing.redirect_legacy_desk_workspace" in hooks.before_request
+    """before_request must not raise frappe.Redirect; canonical route is /app/ on v15 and /desk/ on v16+."""
+    before_req_hooks = getattr(hooks, "before_request", [])
+    assert "telegram_approvals_alerts.workspace_routing.redirect_legacy_desk_workspace" not in before_req_hooks
+
+    assert get_canonical_workspace_path("15.45.0") == "/app/telegram-approvals-alerts"
+    assert get_canonical_workspace_path("16.1.0") == "/desk/telegram-approvals-alerts"
 
     class FakeRedirect(Exception):
         pass
@@ -283,6 +301,201 @@ def test_bug_taa_003_workspace_desk_url_routing(mock_frappe_env):
     mock_frappe_env.request.path = "/desk/telegram-approvals-alerts"
     redirect_legacy_desk_workspace()
     assert mock_frappe_env.local.flags.redirect_location is None
+
+
+def test_bug_taa_003_live_verifier_handles_valid_301_redirect_and_preserves_auth():
+    """verify_workspace_and_routes validates /app/ 200, /desk/ -> /app/ 301 redirect, cookies, and workspace API."""
+    vls = _load_verify_live_stack_module()
+
+    class _FakeFrappe:
+        __version__ = "15.45.0"
+
+        class db:
+            @staticmethod
+            def exists(dt, name):
+                return dt == "Workspace" and name == "Telegram Approvals Alerts"
+
+        @staticmethod
+        def get_doc(dt, name):
+            assert dt == "Workspace" and name == "Telegram Approvals Alerts"
+            return SimpleNamespace(
+                shortcuts=[
+                    SimpleNamespace(link_to="Telegram Settings"),
+                    SimpleNamespace(link_to="Telegram User Mapping"),
+                    SimpleNamespace(link_to="Telegram Log"),
+                ]
+            )
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def _is_authed(self):
+            return "sid=qa_auth_cookie" in (self.headers.get("Cookie") or "")
+
+        def do_POST(self):
+            if self.path == "/api/method/login":
+                body = b'{"message":"Logged In"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Set-Cookie", "sid=qa_auth_cookie; Path=/")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_GET(self):
+            if self.path == "/desk/telegram-approvals-alerts":
+                self.send_response(301)
+                self.send_header("Location", "/app/telegram-approvals-alerts")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+
+            if self.path == "/app/telegram-approvals-alerts":
+                if not self._is_authed():
+                    self.send_response(302)
+                    self.send_header("Location", "/login?redirect-to=/app/telegram-approvals-alerts")
+                    self.end_headers()
+                    return
+                html = (
+                    "<!DOCTYPE html><html><head><title>ERPNext</title></head><body>"
+                    "<script>window.app = true; frappe.boot = {\"allowed_workspaces\":"
+                    "[{\"name\":\"Telegram Approvals Alerts\"}]};</script></body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+                return
+
+            if self.path == "/api/method/frappe.desk.desktop.get_workspace_sidebar_items":
+                if not self._is_authed():
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                payload = json.dumps({"message": {"pages": [{"name": "Telegram Approvals Alerts"}]}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            if self.path.startswith("/api/method/frappe.desk.desktop.get_desktop_page"):
+                if not self._is_authed():
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                payload = json.dumps(
+                    {
+                        "message": {
+                            "shortcuts": {
+                                "items": [
+                                    {"link_to": "Telegram Settings"},
+                                    {"link_to": "Telegram User Mapping"},
+                                    {"link_to": "Telegram Log"},
+                                ]
+                            }
+                        }
+                    }
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+                return
+
+            self.send_response(404)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        session = vls._HttpSession(f"http://127.0.0.1:{port}")
+        login_res = session.post_json("/api/method/login", {"usr": "Administrator", "pwd": "test"})
+        assert login_res["message"] == "Logged In"
+
+        info = vls.verify_workspace_and_routes(session, _FakeFrappe())
+        assert info["canonical_path"] == "/app/telegram-approvals-alerts"
+        assert info["final_url"] == f"http://127.0.0.1:{port}/app/telegram-approvals-alerts"
+        assert len(info["desk_hops"]) == 1
+        assert info["desk_hops"][0]["status"] == 301
+        assert info["desk_hops"][0]["location"] == "/app/telegram-approvals-alerts"
+        assert info["api_shortcuts"] == ["Telegram Log", "Telegram Settings", "Telegram User Mapping"]
+
+        # Without login cookies, canonical route redirects to /login and fails verification
+        unauth_session = vls._HttpSession(f"http://127.0.0.1:{port}")
+        with pytest.raises(AssertionError, match="Disallowed HTTP 302 redirect"):
+            vls.verify_workspace_and_routes(unauth_session, _FakeFrappe())
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_bug_taa_003_live_verifier_rejects_broken_301_and_unsafe_redirects():
+    """Redirect helper fails on 301 missing Location, off-origin redirects, loops, and non-200 error pages."""
+    vls = _load_verify_live_stack_module()
+
+    class _BadHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/broken-301-no-location":
+                body = b"<html><body>Server Error</body></html>"
+                self.send_response(301)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.path == "/off-origin":
+                self.send_response(302)
+                self.send_header("Location", "https://evil.example/app/telegram-approvals-alerts")
+                self.end_headers()
+                return
+            if self.path == "/loop":
+                self.send_response(302)
+                self.send_header("Location", "/loop")
+                self.end_headers()
+                return
+            if self.path == "/not-found":
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(500)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _BadHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        session = vls._HttpSession(f"http://127.0.0.1:{port}")
+
+        with pytest.raises(AssertionError, match="missing Location header"):
+            session.get_with_redirects("/broken-301-no-location")
+
+        with pytest.raises(AssertionError, match="off-origin redirect"):
+            session.get_with_redirects("/off-origin")
+
+        with pytest.raises(AssertionError, match="Exceeded max redirects"):
+            session.get_with_redirects("/loop", max_redirects=2)
+
+        res_404 = session.get_with_redirects("/not-found")
+        assert res_404["status"] == 404
+        res_500 = session.get_with_redirects("/boom")
+        assert res_500["status"] == 500
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 # ==============================================================================

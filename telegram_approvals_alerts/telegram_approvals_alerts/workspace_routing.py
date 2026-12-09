@@ -1,7 +1,13 @@
 """
-Workspace routing compatibility helper for Telegram Approvals and Alerts.
-Ensures /desk/telegram-approvals-alerts resolves cleanly on both Frappe <= v15
-(where Desk SPA is mounted at /app/) and Frappe v16+ (where /desk/ is native).
+Workspace routing compatibility helpers for Telegram Approvals and Alerts.
+
+In Frappe <= v15, Desk SPA routes live under `/app/<slug>` and Frappe core's
+`website_redirects` (`{"source": r"/desk(.*)", "target": r"/app\\1"}`)
+natively issues an HTTP 301 `Location: /app/<slug>` redirect inside
+`frappe.website.serve.get_response()`. Raising `frappe.Redirect` inside a
+`before_request` hook executes during `frappe.app.init_request()` where
+`frappe.app.handle_exception()` turns it into a 301 error page without a
+`Location` header, so it must NOT be hooked into `before_request`.
 """
 
 WORKSPACE_SLUG = "telegram-approvals-alerts"
@@ -9,10 +15,28 @@ LEGACY_DESK_PATH = f"/desk/{WORKSPACE_SLUG}"
 V15_APP_PATH = f"/app/{WORKSPACE_SLUG}"
 
 
+def parse_frappe_major_version(version_str: str | None) -> int:
+    """Return the integer major version from a Frappe version string (defaults to 15)."""
+    first_part = str(version_str or "").split(".", 1)[0]
+    return int(first_part) if first_part.isdigit() else 15
+
+
+def get_canonical_workspace_path(version_str: str | None = None) -> str:
+    """Return the canonical Desk workspace URL path for the running Frappe version."""
+    if version_str is None:
+        try:
+            import frappe
+
+            version_str = getattr(frappe, "__version__", "")
+        except Exception:
+            version_str = ""
+    return V15_APP_PATH if parse_frappe_major_version(version_str) < 16 else LEGACY_DESK_PATH
+
+
 def redirect_legacy_desk_workspace():
     """
-    Redirect /desk/telegram-approvals-alerts -> /app/telegram-approvals-alerts
-    when running on Frappe < v16 so the URL does not return HTTP 404.
+    Helper for legacy /desk/telegram-approvals-alerts -> /app/telegram-approvals-alerts
+    redirect resolution when invoked inside website path resolution (Frappe < v16).
     """
     redirect_exc = None
     should_redirect = False
@@ -24,10 +48,7 @@ def redirect_legacy_desk_workspace():
         if path != LEGACY_DESK_PATH:
             return
 
-        version_str = str(getattr(frappe, "__version__", "") or "")
-        first_part = version_str.split(".", 1)[0]
-        major_version = int(first_part) if first_part.isdigit() else 15
-
+        major_version = parse_frappe_major_version(getattr(frappe, "__version__", ""))
         if major_version < 16:
             frappe.local.flags.redirect_location = V15_APP_PATH
             candidate = getattr(frappe, "Redirect", None)
@@ -40,3 +61,4 @@ def redirect_legacy_desk_workspace():
 
     if should_redirect and redirect_exc is not None:
         raise redirect_exc
+

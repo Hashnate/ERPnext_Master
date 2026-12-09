@@ -36,8 +36,7 @@ scheduler_events = {
 after_install = "telegram_approvals_alerts.tasks.daily_summary.sync_daily_summary_schedule"
 after_migrate = "telegram_approvals_alerts.tasks.daily_summary.sync_daily_summary_schedule"
 
-# Support /desk/telegram-approvals-alerts workspace URL across Frappe v15 (/app/) and v16+ (/desk/)
-before_request = [
-    "telegram_approvals_alerts.workspace_routing.redirect_legacy_desk_workspace",
-]
+# Note: Frappe v15 natively redirects /desk/<slug> -> /app/<slug> via website_redirects
+# inside PathResolver/RedirectPage (HTTP 301 with Location header). Raising frappe.Redirect
+# from before_request runs inside init_request() and produces a 301 Server Error without Location.
 
