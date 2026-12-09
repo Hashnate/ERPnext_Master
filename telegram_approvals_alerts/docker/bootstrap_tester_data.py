@@ -787,18 +787,22 @@ def main() -> None:
                     print(f"[bootstrap] Holiday List '{hl_name}' ensured for Company '{company_name}'.")
 
                     if emp_name and frappe.db.exists("Employee", emp_name):
-                        if frappe.db.exists("DocType", "Leave Type") and not frappe.db.exists("Leave Type", "Casual Leave"):
-                            frappe.get_doc(
-                                {
-                                    "doctype": "Leave Type",
-                                    "leave_type_name": "Casual Leave",
-                                    "max_leaves_allowed": 12,
-                                    "allow_negative": 0,
-                                }
-                            ).insert(ignore_permissions=True)
+                        if frappe.db.exists("DocType", "Leave Type"):
+                            for lt_name in ("Casual Leave", "Privilege Leave"):
+                                if not frappe.db.exists("Leave Type", lt_name):
+                                    frappe.get_doc(
+                                        {
+                                            "doctype": "Leave Type",
+                                            "leave_type_name": lt_name,
+                                            "max_leaves_allowed": 12,
+                                            "allow_negative": 0,
+                                            "include_holiday": 1,
+                                        }
+                                    ).insert(ignore_permissions=True)
 
-                        for alloc_yr in sorted({today.year, future_test_date.year}):
-                            _ensure_leave_allocation(frappe, emp_name, company_name, alloc_yr)
+                            for alloc_yr in sorted({today.year, future_test_date.year}):
+                                _ensure_leave_allocation(frappe, emp_name, company_name, alloc_yr, leave_type="Casual Leave")
+                                _ensure_leave_allocation(frappe, emp_name, company_name, alloc_yr, leave_type="Privilege Leave")
 
                 frappe.db.commit()
             except Exception as seed_err:

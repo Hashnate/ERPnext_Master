@@ -197,7 +197,11 @@ def main() -> None:
         supplier = frappe.get_all("Supplier", limit=1, pluck="name")[0]
         item_code = frappe.get_all("Item", filters={"is_stock_item": 0}, limit=1, pluck="name")[0]
         employee = frappe.get_all("Employee", limit=1, pluck="name")[0]
-        leave_type = frappe.get_all("Leave Type", limit=1, pluck="name")[0]
+        leave_type = (
+            "Privilege Leave"
+            if frappe.db.exists("Leave Type", "Privilege Leave")
+            else frappe.get_all("Leave Type", filters={"is_lwp": 0, "is_compensatory": 0}, limit=1, pluck="name")[0]
+        )
         ect = frappe.get_all("Expense Claim Type", limit=1, pluck="name")[0]
         payable_acc = frappe.db.get_value(
             "Company", company, "default_expense_claim_payable_account"
