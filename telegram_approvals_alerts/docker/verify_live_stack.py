@@ -17,6 +17,7 @@ import datetime
 import http.cookiejar
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -42,11 +43,27 @@ class _HttpSession:
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self.jar = http.cookiejar.CookieJar()
+        self.csrf_token = ""
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.no_redirect_opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(self.jar),
             _NoRedirectHandler(),
         )
+
+    def _build_url(self, path: str) -> str:
+        raw = (
+            path
+            if path.startswith(("http://", "https://"))
+            else urllib.parse.urljoin(f"{self.base_url}/", path.lstrip("/"))
+        )
+        parts = urllib.parse.urlsplit(raw)
+        encoded_path = urllib.parse.quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+        return urllib.parse.urlunsplit((parts.scheme, parts.netloc, encoded_path, parts.query, parts.fragment))
+
+    def _capture_csrf_from_html(self, body: str) -> None:
+        match = re.search(r'frappe\.csrf_token\s*=\s*"([^"]+)"', body or "")
+        if match and match.group(1) and match.group(1) != "None":
+            self.csrf_token = match.group(1)
 
     def get_with_redirects(
         self,
@@ -63,17 +80,19 @@ class _HttpSession:
         arbitrary HTTP statuses.
         """
         base_parts = urllib.parse.urlparse(self.base_url)
-        current_url = urllib.parse.urljoin(f"{self.base_url}/", path.lstrip("/")) if not path.startswith(("http://", "https://")) else path
+        current_url = self._build_url(path)
         hops = []
 
         for _ in range(max_redirects + 1):
             req = urllib.request.Request(current_url, method="GET")
             try:
                 with self.no_redirect_opener.open(req, timeout=30) as resp:
+                    body = resp.read().decode("utf-8", errors="replace")
+                    self._capture_csrf_from_html(body)
                     return {
                         "status": resp.getcode(),
                         "url": resp.geturl(),
-                        "body": resp.read().decode("utf-8", errors="replace"),
+                        "body": body,
                         "hops": hops,
                     }
             except urllib.error.HTTPError as err:
@@ -137,10 +156,13 @@ class _HttpSession:
 
     def post_json(self, path: str, payload: dict) -> dict:
         data = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json", "Accept": "application/json"}
+        if self.csrf_token:
+            headers["X-Frappe-CSRF-Token"] = self.csrf_token
         req = urllib.request.Request(
-            f"{self.base_url}{path}",
+            self._build_url(path),
             data=data,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            headers=headers,
             method="POST",
         )
         with self.opener.open(req, timeout=30) as resp:

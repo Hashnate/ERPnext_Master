@@ -360,13 +360,27 @@ def test_bug_taa_003_live_verifier_handles_valid_301_redirect_and_preserves_auth
                 html = (
                     "<!DOCTYPE html><html><head><title>ERPNext</title></head><body>"
                     "<script>window.app = true; frappe.boot = {\"allowed_workspaces\":"
-                    "[{\"name\":\"Telegram Approvals Alerts\"}]};</script></body></html>"
+                    "[{\"name\":\"Telegram Approvals Alerts\"}]}; "
+                    "frappe.csrf_token = \"csrf_abc_123\";</script></body></html>"
                 ).encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(html)))
                 self.end_headers()
                 self.wfile.write(html)
+                return
+
+            if self.path == "/api/resource/Telegram%20Settings/Telegram%20Settings":
+                if not self._is_authed():
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                payload = json.dumps({"data": {"name": "Telegram Settings"}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
                 return
 
             if self.path == "/api/method/frappe.desk.desktop.get_workspace_sidebar_items":
@@ -429,6 +443,11 @@ def test_bug_taa_003_live_verifier_handles_valid_301_redirect_and_preserves_auth
         assert info["desk_hops"][0]["status"] == 301
         assert info["desk_hops"][0]["location"] == "/app/telegram-approvals-alerts"
         assert info["api_shortcuts"] == ["Telegram Log", "Telegram Settings", "Telegram User Mapping"]
+        assert session.csrf_token == "csrf_abc_123"
+
+        # Paths with spaces (e.g., DocType names) are safely percent-encoded
+        res_resource = session.get_json("/api/resource/Telegram Settings/Telegram Settings")
+        assert res_resource["data"]["name"] == "Telegram Settings"
 
         # Without login cookies, canonical route redirects to /login and fails verification
         unauth_session = vls._HttpSession(f"http://127.0.0.1:{port}")

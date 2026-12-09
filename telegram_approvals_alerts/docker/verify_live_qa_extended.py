@@ -41,6 +41,8 @@ from verify_live_stack import _HttpSession as _BaseHttpSession, verify_workspace
 class _HttpSession(_BaseHttpSession):
     def request(self, method: str, path: str, payload=None, headers=None) -> tuple[int, str]:
         req_headers = dict(headers or {})
+        if method.upper() in ("POST", "PUT", "DELETE", "PATCH") and self.csrf_token:
+            req_headers.setdefault("X-Frappe-CSRF-Token", self.csrf_token)
         data = None
         if payload is not None:
             if isinstance(payload, (bytes, bytearray)):
@@ -52,7 +54,7 @@ class _HttpSession(_BaseHttpSession):
                 req_headers.setdefault("Content-Type", "application/json")
             req_headers.setdefault("Accept", "application/json")
 
-        req = urllib.request.Request(f"{self.base_url}{path}", data=data, headers=req_headers, method=method)
+        req = urllib.request.Request(self._build_url(path), data=data, headers=req_headers, method=method)
         try:
             with self.opener.open(req, timeout=30) as resp:
                 return resp.getcode(), resp.read().decode("utf-8", errors="replace")
