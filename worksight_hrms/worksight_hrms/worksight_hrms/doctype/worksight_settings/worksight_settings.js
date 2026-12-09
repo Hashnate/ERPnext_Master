@@ -126,13 +126,39 @@ function enhanceWorkSightAccessibility(frm) {
 		}
 	});
 
-	// BUG-002: Ensure section headings do not skip heading levels (h1 -> h2)
+	// BUG-002: Ensure page heading hierarchy (h1 -> h2 -> h3) and navbar/comment aria-labels
+	const titleHeading = document.querySelector(".page-head h3.title-text");
+	if (titleHeading && titleHeading.parentNode) {
+		const h1 = document.createElement("h1");
+		for (const attr of titleHeading.attributes) {
+			h1.setAttribute(attr.name, attr.value);
+		}
+		h1.innerHTML = titleHeading.innerHTML;
+		titleHeading.parentNode.replaceChild(h1, titleHeading);
+	}
+
+	const navbarSearch = document.querySelector("#navbar-search");
+	if (navbarSearch && !navbarSearch.getAttribute("aria-label")) {
+		navbarSearch.setAttribute("aria-label", __("Search or type a command"));
+	}
+
+	document.querySelectorAll('.ql-editor[contenteditable="true"], .comment-box .ql-editor').forEach((editor) => {
+		if (!editor.getAttribute("aria-label")) {
+			editor.setAttribute("aria-label", __("Add a comment"));
+		}
+	});
+
 	const sectionHeads = root.querySelectorAll(".section-head");
 	sectionHeads.forEach((el) => {
 		if (!el.getAttribute("role")) {
 			el.setAttribute("role", "heading");
 			el.setAttribute("aria-level", "2");
 		}
+	});
+
+	document.querySelectorAll(".timeline-head h4, .comment-box h4").forEach((el) => {
+		el.setAttribute("role", "heading");
+		el.setAttribute("aria-level", "3");
 	});
 }
 

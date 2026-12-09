@@ -1,9 +1,12 @@
 /* WorkSight HRMS Desk accessibility and layout fixes (BUG-001, BUG-002, BUG-003) */
 
 /* BUG-001: Visible keyboard focus ring on workspace shortcut cards and links */
+.widget.shortcut-widget-box:focus,
 .widget.shortcut-widget-box:focus-visible,
 .widget.shortcut-widget-box:has(:focus-visible),
+.widget.shortcut-widget-box a:focus,
 .widget.shortcut-widget-box a:focus-visible,
+.widget.shortcut-widget-box [tabindex]:focus,
 .widget.shortcut-widget-box [tabindex]:focus-visible,
 .widget.links-widget-box .link-item:focus-visible,
 .widget.links-widget-box .link-item a:focus-visible,
@@ -12,6 +15,13 @@
 	outline-offset: 2px !important;
 	box-shadow: 0 0 0 3px rgba(36, 144, 239, 0.25) !important;
 	border-radius: var(--border-radius-md, 8px);
+}
+
+.page-head h1.title-text {
+	font-size: var(--text-xl, 18px);
+	font-weight: 600;
+	line-height: 1.3;
+	margin: 0;
 }
 
 /* BUG-002: Prevent Password strength meter from overlapping the Webhook Secret label */

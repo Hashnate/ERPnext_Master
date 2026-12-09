@@ -79,7 +79,7 @@ def _extract_events_from_request() -> list[dict[str, Any]]:
 		if raw_data.strip():
 			try:
 				parsed = json.loads(raw_data)
-			except json.JSONDecodeError:
+			except (json.JSONDecodeError, TypeError, ValueError):
 				frappe.throw(_("Invalid JSON payload in webhook request."), frappe.ValidationError)
 		else:
 			parsed = dict(frappe.form_dict or {})
@@ -90,11 +90,13 @@ def _extract_events_from_request() -> list[dict[str, Any]]:
 
 	if isinstance(parsed, list):
 		return parsed
-	if isinstance(parsed, dict) and isinstance(parsed.get("events"), list):
-		return parsed["events"]
 	if isinstance(parsed, dict):
+		if "events" in parsed:
+			if not isinstance(parsed["events"], list):
+				frappe.throw(_("Webhook 'events' field must be a JSON array."), frappe.ValidationError)
+			return parsed["events"]
 		return [parsed]
-	frappe.throw(_("Webhook body must be a JSON object or list of events."))
+	frappe.throw(_("Webhook body must be a JSON object or list of events."), frappe.ValidationError)
 	return []
 
 

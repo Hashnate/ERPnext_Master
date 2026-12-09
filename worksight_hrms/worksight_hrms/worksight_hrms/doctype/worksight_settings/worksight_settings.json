@@ -160,7 +160,7 @@
             "label": "Webhook Secret"
         },
         {
-            "description": "Optional Bearer token accepted in the Authorization header.",
+            "description": "Optional token accepted in the X-WorkSight-Token header (use X-WorkSight-Token instead of Authorization: Bearer, which Frappe OAuth middleware intercepts).",
             "fieldname": "bearer_token",
             "fieldtype": "Password",
             "label": "Bearer Token"

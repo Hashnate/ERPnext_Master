@@ -340,6 +340,60 @@ class TestBugFixes(unittest.TestCase):
 				client=_BadDurationClient(),
 			)
 
+	def test_bug_001_002_ui_accessibility_and_focus_assets(self):
+		from pathlib import Path
+
+		app_root = Path(__file__).resolve().parents[1]
+		desk_js = (app_root / "public" / "js" / "worksight_desk.js").read_text(encoding="utf-8")
+		desk_css = (app_root / "public" / "css" / "worksight_desk.css").read_text(encoding="utf-8")
+		settings_js = (
+			app_root / "worksight_hrms" / "doctype" / "worksight_settings" / "worksight_settings.js"
+		).read_text(encoding="utf-8")
+
+		self.assertIn("filter-popover", desk_js)
+		self.assertIn("enhanceGlobalAccessibility", desk_js)
+		self.assertIn("#navbar-search", desk_js)
+		self.assertIn(".ql-editor", desk_js)
+		self.assertIn("widget.shortcut-widget-box:focus-visible", desk_css)
+		self.assertIn(".page-head h1.title-text", desk_css)
+		self.assertIn(".page-head h3.title-text", settings_js)
+		self.assertIn("aria-label", settings_js)
+
+	def test_bug_010_013_webhook_auth_and_malformed_json(self):
+		import json
+		from pathlib import Path
+		from types import SimpleNamespace
+
+		from worksight_hrms.api.webhook import receive_checkin
+
+		app_root = Path(__file__).resolve().parents[1]
+		settings_json = json.loads(
+			(
+				app_root / "worksight_hrms" / "doctype" / "worksight_settings" / "worksight_settings.json"
+			).read_text(encoding="utf-8")
+		)
+		bearer_field = next(f for f in settings_json["fields"] if f["fieldname"] == "bearer_token")
+		self.assertIn("X-WorkSight-Token", bearer_field["description"])
+
+		self.db.singles["WorkSight Settings"]["enabled"] = 1
+		self.db.singles["WorkSight Settings"]["bearer_token"] = "tok_test_123"
+
+		# Malformed JSON must raise ValidationError (HTTP 417), never unhandled JSONDecodeError (HTTP 500)
+		self.frappe.request = SimpleNamespace(
+			headers={"X-WorkSight-Token": "tok_test_123"},
+			get_data=lambda: b"{bad-json",
+		)
+		with self.assertRaises(self.frappe.ValidationError):
+			receive_checkin()
+
+		# Non-array events field must also raise ValidationError
+		self.frappe.request = SimpleNamespace(
+			headers={"X-WorkSight-Token": "tok_test_123"},
+			get_data=lambda: b'{"events": "not-a-list"}',
+		)
+		with self.assertRaises(self.frappe.ValidationError):
+			receive_checkin()
+
 
 if __name__ == "__main__":
 	unittest.main()
