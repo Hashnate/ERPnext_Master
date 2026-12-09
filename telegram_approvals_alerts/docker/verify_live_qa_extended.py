@@ -818,6 +818,8 @@ def main() -> None:
             orig_env_mk = os.environ.get("MOCK_TELEGRAM_MODE")
             settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
             orig_mock_mode = settings.mock_mode
+            orig_owner_chat_id = settings.owner_chat_id
+            orig_accounts_chat_id = settings.accounts_chat_id
             dummy_secret_part = "AAH_DUMMY_RATE_LIMIT_TEST_TOKEN_12345"
             dummy_token = f"123456789:{dummy_secret_part}"
 
@@ -828,6 +830,8 @@ def main() -> None:
 
                 settings.mock_mode = 0
                 settings.bot_token = dummy_token
+                settings.owner_chat_id = "100000001"
+                settings.accounts_chat_id = "100000002"
                 settings.save(ignore_permissions=True)
                 frappe.db.commit()
 
@@ -874,6 +878,8 @@ def main() -> None:
 
                 s = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
                 s.mock_mode = orig_mock_mode
+                s.owner_chat_id = orig_owner_chat_id
+                s.accounts_chat_id = orig_accounts_chat_id
                 s.bot_token = ""
                 s.save(ignore_permissions=True)
                 try:
