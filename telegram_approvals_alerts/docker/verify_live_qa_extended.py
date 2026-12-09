@@ -694,7 +694,7 @@ def main() -> None:
         # ----------------------------------------------------------------------
         def check_webhook_secret_and_commands():
             settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
-            orig_secret = settings.get_password("webhook_secret") or ""
+            orig_secret = settings.get_password("webhook_secret", raise_exception=False) or ""
             test_secret = "QA-LIVE-SECRET-2026"
             try:
                 settings.webhook_secret = test_secret
@@ -753,6 +753,12 @@ def main() -> None:
                 settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
                 settings.webhook_secret = orig_secret
                 settings.save(ignore_permissions=True)
+                if not orig_secret:
+                    try:
+                        from frappe.utils.password import delete_encrypted_password
+                        delete_encrypted_password("Telegram Settings", "Telegram Settings", "webhook_secret")
+                    except Exception:
+                        pass
                 frappe.db.commit()
 
         record("TAA-TC-052 / TAA-TC-053", "Webhook secret token auth (401/200) and bot commands", check_webhook_secret_and_commands)
