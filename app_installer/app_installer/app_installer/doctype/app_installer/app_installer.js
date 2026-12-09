@@ -1,7 +1,9 @@
 // Copyright (c) 2026, Hashnate and contributors
 // For license information, please see license.txt
 
-const PROTECTED_CORE_APPS = new Set(["frappe", "erpnext", "hrms", "payments", "webshop", "app_installer"]);
+function is_protected_core_app(app_name) {
+	return ["frappe", "erpnext", "hrms", "payments", "webshop", "app_installer"].includes(app_name);
+}
 
 function run_enqueue_install(frm) {
 	frappe.call({
@@ -91,7 +93,7 @@ function trigger_uninstall(frm) {
 	if (frm.is_new()) {
 		return;
 	}
-	if (PROTECTED_CORE_APPS.has(frm.doc.app_name)) {
+	if (is_protected_core_app(frm.doc.app_name)) {
 		frappe.msgprint(__("Core app {0} cannot be uninstalled.", [frm.doc.app_name]));
 		return;
 	}
@@ -190,7 +192,7 @@ frappe.ui.form.on("App Installer", {
 			} else {
 				frm.add_custom_button(__("Install"), () => trigger_install(frm)).add_class("btn-primary");
 			}
-			if (!frm.is_new() && frm.doc.status === "Installed" && !PROTECTED_CORE_APPS.has(frm.doc.app_name)) {
+			if (!frm.is_new() && frm.doc.status === "Installed" && !is_protected_core_app(frm.doc.app_name)) {
 				frm.add_custom_button(__("Uninstall"), () => trigger_uninstall(frm)).add_class("btn-danger");
 			}
 		}
