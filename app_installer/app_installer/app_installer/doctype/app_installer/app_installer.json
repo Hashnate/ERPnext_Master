@@ -129,6 +129,7 @@
    "label": "Update App"
   },
   {
+   "button_color": "Danger",
    "depends_on": "eval:doc.status=='Installed'",
    "fieldname": "uninstall_btn",
    "fieldtype": "Button",

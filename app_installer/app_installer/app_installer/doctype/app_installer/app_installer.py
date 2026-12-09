@@ -422,8 +422,8 @@ def enqueue_update(name: str) -> dict:
 	_ensure_access("write", doc=doc)
 	app_name, repo_link, branch = validate_install_inputs(doc.app_name, doc.repo_link, doc.branch)
 
-	if doc.status == "Installing" or doc.update_status == "Updating":
-		frappe.throw(_("Installation or update is already in progress for {0}.").format(app_name))
+	if doc.status in ("Installing", "Uninstalling") or doc.update_status == "Updating":
+		frappe.throw(_("Installation, update, or uninstall is already in progress for {0}.").format(app_name))
 
 	app_dir = os.path.join(get_bench_path(), "apps", app_name)
 	if not os.path.isdir(os.path.join(app_dir, ".git")):

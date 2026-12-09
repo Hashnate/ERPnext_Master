@@ -21,8 +21,12 @@ function run_enqueue_install(frm) {
 }
 
 function trigger_install(frm) {
-	if (frm.doc.status === "Installing" || frm.doc.update_status === "Updating") {
-		frappe.msgprint(__("Installation or update is already in progress."));
+	if (
+		frm.doc.status === "Installing" ||
+		frm.doc.status === "Uninstalling" ||
+		frm.doc.update_status === "Updating"
+	) {
+		frappe.msgprint(__("Installation, update, or uninstall is already in progress."));
 		return;
 	}
 
@@ -71,8 +75,12 @@ function trigger_update(frm) {
 	if (frm.is_new()) {
 		return;
 	}
-	if (frm.doc.status === "Installing" || frm.doc.update_status === "Updating") {
-		frappe.msgprint(__("Installation or update is already in progress."));
+	if (
+		frm.doc.status === "Installing" ||
+		frm.doc.status === "Uninstalling" ||
+		frm.doc.update_status === "Updating"
+	) {
+		frappe.msgprint(__("Installation, update, or uninstall is already in progress."));
 		return;
 	}
 	frappe.call({
@@ -187,14 +195,20 @@ frappe.ui.form.on("App Installer", {
 				frm.add_custom_button(__("Check Update"), () => trigger_check_update(frm));
 			}
 			if (frm.doc.update_status === "Update Available") {
-				frm.add_custom_button(__("Update"), () => trigger_update(frm)).add_class("btn-primary");
+				frm.add_custom_button(__("Update"), () => trigger_update(frm));
+				frm.change_custom_button_type(__("Update"), null, "primary");
 				frm.add_custom_button(__("Install"), () => trigger_install(frm));
 			} else {
-				frm.add_custom_button(__("Install"), () => trigger_install(frm)).add_class("btn-primary");
+				frm.add_custom_button(__("Install"), () => trigger_install(frm));
+				frm.change_custom_button_type(__("Install"), null, "primary");
 			}
 			if (!frm.is_new() && frm.doc.status === "Installed" && !is_protected_core_app(frm.doc.app_name)) {
-				frm.add_custom_button(__("Uninstall"), () => trigger_uninstall(frm)).add_class("btn-danger");
+				frm.add_custom_button(__("Uninstall"), () => trigger_uninstall(frm));
+				frm.change_custom_button_type(__("Uninstall"), null, "danger");
 			}
+		}
+		if (is_protected_core_app(frm.doc.app_name)) {
+			frm.toggle_display("uninstall_btn", false);
 		}
 		schedule_poll(frm);
 	},
