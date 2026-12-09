@@ -527,3 +527,197 @@ def test_bootstrap_tester_data_chdirs_to_sites_before_frappe_init(tmp_path, monk
     assert observed_cwds[1][0] == "connect"
     assert (bench_dir / "logs").is_dir()
     assert (site_dir / "logs").is_dir()
+
+
+def _load_bootstrap_module():
+    import importlib.util
+    from pathlib import Path
+
+    bootstrap_path = Path(__file__).resolve().parent.parent.parent / "docker" / "bootstrap_tester_data.py"
+    spec = importlib.util.spec_from_file_location("bootstrap_tester_data_cc", bootstrap_path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _make_cost_center_fake_frappe(initial_ccs=None, company_defaults=None, abbr="DAC"):
+    from types import SimpleNamespace
+
+    company_name = "Demo Agri Corp"
+    companies = {
+        company_name: {
+            "abbr": abbr,
+            "cost_center": (company_defaults or {}).get("cost_center"),
+            "round_off_cost_center": (company_defaults or {}).get("round_off_cost_center"),
+            "depreciation_cost_center": (company_defaults or {}).get("depreciation_cost_center"),
+        }
+    }
+    cost_centers = dict(initial_ccs or {})
+    inserted = []
+
+    def db_exists(dt, name_or_filters=None):
+        if dt == "DocType":
+            return name_or_filters in ("Cost Center", "Expense Claim", "Expense Claim Type")
+        if dt == "Cost Center" and isinstance(name_or_filters, str):
+            return name_or_filters in cost_centers
+        return False
+
+    def db_get_value(dt, filters, fieldname=None, as_dict=False):
+        if dt == "Company":
+            c = companies.get(filters)
+            if not c:
+                return None
+            return c.get(fieldname)
+        if dt == "Cost Center":
+            if isinstance(filters, str):
+                cc = cost_centers.get(filters)
+                if not cc:
+                    return None
+                if isinstance(fieldname, list):
+                    res = {k: cc.get(k) for k in fieldname}
+                    return res if as_dict else tuple(res[k] for k in fieldname)
+                return cc.get(fieldname)
+            if isinstance(filters, dict):
+                for cc_name, cc in cost_centers.items():
+                    if all(cc.get(k) == v for k, v in filters.items()):
+                        return cc_name
+                return None
+        return None
+
+    def db_set_value(dt, name, fieldname, value):
+        if dt == "Company" and name in companies:
+            companies[name][fieldname] = value
+        elif dt == "Cost Center" and name in cost_centers:
+            cost_centers[name][fieldname] = value
+
+    def get_doc(payload):
+        doc = SimpleNamespace(**payload)
+        doc.flags = SimpleNamespace()
+
+        def insert(ignore_permissions=False):
+            assert ignore_permissions is True
+            if payload.get("doctype") == "Cost Center":
+                cc_name = f"{payload['cost_center_name']} - {abbr}"
+                if payload.get("parent_cost_center"):
+                    parent = cost_centers[payload["parent_cost_center"]]
+                    assert parent["is_group"] == 1
+                    assert parent["company"] == payload["company"]
+                else:
+                    assert payload.get("is_group") == 1
+                    assert getattr(doc.flags, "ignore_mandatory", False) is True
+                cost_centers[cc_name] = {
+                    "company": payload["company"],
+                    "cost_center_name": payload["cost_center_name"],
+                    "is_group": payload.get("is_group", 0),
+                    "disabled": payload.get("disabled", 0),
+                    "parent_cost_center": payload.get("parent_cost_center"),
+                }
+                doc.name = cc_name
+                inserted.append(dict(cost_centers[cc_name], name=cc_name))
+            return doc
+
+        doc.insert = insert
+        return doc
+
+    fake_frappe = SimpleNamespace(
+        db=SimpleNamespace(exists=db_exists, get_value=db_get_value, set_value=db_set_value),
+        get_doc=get_doc,
+        get_meta=lambda dt: SimpleNamespace(has_field=lambda f: f in companies[company_name]),
+        clear_document_cache=MagicMock(),
+    )
+    return fake_frappe, companies, cost_centers, inserted
+
+
+def test_ensure_company_cost_center_creates_hierarchy_and_updates_company():
+    """When no Cost Center exists for the test company, create root group + leaf Cost Center."""
+    mod = _load_bootstrap_module()
+    fake_frappe, companies, cost_centers, inserted = _make_cost_center_fake_frappe(
+        initial_ccs={
+            "Main - OTHER": {"company": "Other Co", "is_group": 0, "disabled": 0, "parent_cost_center": "Other Co - OTHER"}
+        }
+    )
+
+    cc_name = mod.ensure_company_cost_center(fake_frappe, "Demo Agri Corp")
+
+    assert cc_name == "Main - DAC"
+    assert cost_centers["Demo Agri Corp - DAC"]["is_group"] == 1
+    assert cost_centers["Demo Agri Corp - DAC"]["parent_cost_center"] is None
+    assert cost_centers["Main - DAC"]["is_group"] == 0
+    assert cost_centers["Main - DAC"]["disabled"] == 0
+    assert cost_centers["Main - DAC"]["company"] == "Demo Agri Corp"
+    assert cost_centers["Main - DAC"]["parent_cost_center"] == "Demo Agri Corp - DAC"
+    assert companies["Demo Agri Corp"]["cost_center"] == "Main - DAC"
+    assert len(inserted) == 2
+
+
+def test_ensure_company_cost_center_reuses_active_company_leaf_and_ignores_invalid():
+    """Reuses active leaf Cost Center of the same company while ignoring disabled/wrong-company defaults."""
+    mod = _load_bootstrap_module()
+    fake_frappe, companies, _, inserted = _make_cost_center_fake_frappe(
+        initial_ccs={
+            "Wrong Co - OTH": {"company": "Other Co", "is_group": 0, "disabled": 0},
+            "Disabled - DAC": {"company": "Demo Agri Corp", "is_group": 0, "disabled": 1},
+            "Demo Agri Corp - DAC": {"company": "Demo Agri Corp", "is_group": 1, "disabled": 0},
+            "Main - DAC": {"company": "Demo Agri Corp", "is_group": 0, "disabled": 0, "parent_cost_center": "Demo Agri Corp - DAC"},
+        },
+        company_defaults={"cost_center": "Wrong Co - OTH"},
+    )
+
+    cc_name = mod.ensure_company_cost_center(fake_frappe, "Demo Agri Corp")
+
+    assert cc_name == "Main - DAC"
+    assert companies["Demo Agri Corp"]["cost_center"] == "Main - DAC"
+    assert inserted == []
+
+
+def test_assign_expense_claim_cost_center_and_preserve_expense_accounts():
+    """Assigns valid Cost Center to every Expense Claim expense row and preserves Expense Claim Type accounts."""
+    mod = _load_bootstrap_module()
+    fake_frappe, _, _, _ = _make_cost_center_fake_frappe(
+        initial_ccs={
+            "Main - DAC": {"company": "Demo Agri Corp", "is_group": 0, "disabled": 0},
+            "Field Ops - DAC": {"company": "Demo Agri Corp", "is_group": 0, "disabled": 0},
+            "Other - OTH": {"company": "Other Co", "is_group": 0, "disabled": 0},
+        },
+        company_defaults={"cost_center": "Main - DAC"},
+    )
+
+    ec_doc = MockFrappeDoc(
+        "Expense Claim",
+        name="HR-EXP-2026-0001",
+        company="Demo Agri Corp",
+        cost_center="",
+        expenses=[
+            MockFrappeDoc("Expense Claim Detail", idx=1, expense_type="Travel", default_account="Travel Expenses - DAC", cost_center=""),
+            MockFrappeDoc("Expense Claim Detail", idx=2, expense_type="Food", default_account="Food Expenses - DAC", cost_center="Other - OTH"),
+            MockFrappeDoc("Expense Claim Detail", idx=3, expense_type="Calls", default_account="Phone Expenses - DAC", cost_center="Field Ops - DAC"),
+        ],
+    )
+
+    updated = mod.assign_expense_claim_cost_center(fake_frappe, ec_doc, "Main - DAC")
+
+    assert updated is True
+    assert ec_doc.cost_center == "Main - DAC"
+    assert ec_doc.expenses[0].cost_center == "Main - DAC"
+    assert ec_doc.expenses[1].cost_center == "Main - DAC"
+    assert ec_doc.expenses[2].cost_center == "Field Ops - DAC"
+    assert ec_doc.expenses[0].default_account == "Travel Expenses - DAC"
+    assert ec_doc.expenses[1].default_account == "Food Expenses - DAC"
+    assert ec_doc.expenses[2].default_account == "Phone Expenses - DAC"
+
+    # Simulate HRMS validate_account_details() check before submit
+    for row in ec_doc.expenses:
+        assert row.cost_center, f"Row {row.idx}: Cost Center is required in the expenses table"
+
+
+def test_live_qa_scripts_assign_cost_center_before_expense_claim_submit():
+    """Static guard: verify_live_stack.py and verify_live_qa_extended.py resolve and assign Cost Center."""
+    from pathlib import Path
+
+    docker_dir = Path(__file__).resolve().parent.parent.parent / "docker"
+    for script_name in ("verify_live_stack.py", "verify_live_qa_extended.py"):
+        src = (docker_dir / script_name).read_text(encoding="utf-8")
+        assert "ensure_company_cost_center" in src, f"{script_name} must resolve company Cost Center"
+        assert "assign_expense_claim_cost_center" in src, f"{script_name} must assign Cost Center to Expense Claim rows"
+        assert '"cost_center": cost_center' in src, f"{script_name} must pass cost_center in Expense Claim payloads"
+

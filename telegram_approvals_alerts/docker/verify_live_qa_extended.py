@@ -25,9 +25,16 @@ import http.cookiejar
 import http.server
 import json
 import os
+import sys
 import threading
 import urllib.error
 import urllib.request
+
+_DOCKER_DIR = os.path.dirname(os.path.abspath(__file__))
+if _DOCKER_DIR not in sys.path:
+    sys.path.insert(0, _DOCKER_DIR)
+
+from bootstrap_tester_data import assign_expense_claim_cost_center, ensure_company_cost_center
 
 
 class _HttpSession:
@@ -197,9 +204,37 @@ def main() -> None:
         payable_acc = frappe.db.get_value(
             "Company", company, "default_expense_claim_payable_account"
         ) or frappe.db.get_value("Account", {"company": company, "account_type": "Payable", "is_group": 0}, "name")
+        cost_center = ensure_company_cost_center(frappe, company)
+        assert cost_center, f"No active non-group Cost Center resolved for Company '{company}'"
 
         today = datetime.date.today()
         today_str = today.isoformat()
+
+        def _create_expense_claim(amount: float, remark: str, expense_approver: str = "Administrator"):
+            ec_doc = frappe.get_doc(
+                {
+                    "doctype": "Expense Claim",
+                    "employee": employee,
+                    "company": company,
+                    "posting_date": today_str,
+                    "expense_approver": expense_approver,
+                    "payable_account": payable_acc,
+                    "cost_center": cost_center,
+                    "approval_status": "Draft",
+                    "remark": remark,
+                    "expenses": [
+                        {
+                            "expense_date": today_str,
+                            "expense_type": ect,
+                            "cost_center": cost_center,
+                            "amount": amount,
+                            "sanctioned_amount": amount,
+                        }
+                    ],
+                }
+            )
+            assign_expense_claim_cost_center(frappe, ec_doc, cost_center)
+            return ec_doc.insert(ignore_permissions=True)
 
         # ----------------------------------------------------------------------
         # 1. BUG-TAA-001 (TAA-TC-007): Live Mode blank/placeholder token via REST
@@ -322,26 +357,7 @@ def main() -> None:
                     }
                 ).insert(ignore_permissions=True)
 
-                ec_dis = frappe.get_doc(
-                    {
-                        "doctype": "Expense Claim",
-                        "employee": employee,
-                        "company": company,
-                        "posting_date": today_str,
-                        "expense_approver": dis_email,
-                        "payable_account": payable_acc,
-                        "approval_status": "Draft",
-                        "remark": "QA disabled user check",
-                        "expenses": [
-                            {
-                                "expense_date": today_str,
-                                "expense_type": ect,
-                                "amount": 20.0,
-                                "sanctioned_amount": 20.0,
-                            }
-                        ],
-                    }
-                ).insert(ignore_permissions=True)
+                ec_dis = _create_expense_claim(20.0, "QA disabled user check", expense_approver=dis_email)
                 frappe.db.commit()
 
                 after_logs = frappe.db.count("Telegram Log", {"telegram_chat_id": dis_chat})
@@ -566,26 +582,7 @@ def main() -> None:
             assert total_debit > 0 and total_debit == total_credit, f"Unbalanced GL: Dr={total_debit}, Cr={total_credit}"
 
             # TAA-TC-034: Unauthorized user (can_approve_expense=0)
-            ec_unauth = frappe.get_doc(
-                {
-                    "doctype": "Expense Claim",
-                    "employee": employee,
-                    "company": company,
-                    "posting_date": today_str,
-                    "expense_approver": "Administrator",
-                    "payable_account": payable_acc,
-                    "approval_status": "Draft",
-                    "remark": "QA unauthorized expense",
-                    "expenses": [
-                        {
-                            "expense_date": today_str,
-                            "expense_type": ect,
-                            "amount": 18.0,
-                            "sanctioned_amount": 18.0,
-                        }
-                    ],
-                }
-            ).insert(ignore_permissions=True)
+            ec_unauth = _create_expense_claim(18.0, "QA unauthorized expense")
             frappe.db.commit()
 
             wb_code, wb_resp = http.post_json(
@@ -611,26 +608,7 @@ def main() -> None:
             settings.save(ignore_permissions=True)
             frappe.db.commit()
             try:
-                ec_muted = frappe.get_doc(
-                    {
-                        "doctype": "Expense Claim",
-                        "employee": employee,
-                        "company": company,
-                        "posting_date": today_str,
-                        "expense_approver": "Administrator",
-                        "payable_account": payable_acc,
-                        "approval_status": "Draft",
-                        "remark": "QA expense toggle off",
-                        "expenses": [
-                            {
-                                "expense_date": today_str,
-                                "expense_type": ect,
-                                "amount": 12.0,
-                                "sanctioned_amount": 12.0,
-                            }
-                        ],
-                    }
-                ).insert(ignore_permissions=True)
+                ec_muted = _create_expense_claim(12.0, "QA expense toggle off")
                 frappe.db.commit()
                 muted_logs = frappe.db.count(
                     "Telegram Log", {"reference_doctype": "Expense Claim", "reference_name": ec_muted.name}
@@ -643,26 +621,7 @@ def main() -> None:
                 frappe.db.commit()
 
             # TAA-TC-036: Missing mandatory Payable Account fails cleanly without GL entries
-            ec_bad = frappe.get_doc(
-                {
-                    "doctype": "Expense Claim",
-                    "employee": employee,
-                    "company": company,
-                    "posting_date": today_str,
-                    "expense_approver": "Administrator",
-                    "payable_account": payable_acc,
-                    "approval_status": "Draft",
-                    "remark": "QA missing payable account",
-                    "expenses": [
-                        {
-                            "expense_date": today_str,
-                            "expense_type": ect,
-                            "amount": 22.0,
-                            "sanctioned_amount": 22.0,
-                        }
-                    ],
-                }
-            ).insert(ignore_permissions=True)
+            ec_bad = _create_expense_claim(22.0, "QA missing payable account")
             ec_bad.db_set("payable_account", "")
             frappe.db.commit()
 

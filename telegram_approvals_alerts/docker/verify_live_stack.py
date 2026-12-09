@@ -21,6 +21,12 @@ import sys
 import urllib.parse
 import urllib.request
 
+_DOCKER_DIR = os.path.dirname(os.path.abspath(__file__))
+if _DOCKER_DIR not in sys.path:
+    sys.path.insert(0, _DOCKER_DIR)
+
+from bootstrap_tester_data import assign_expense_claim_cost_center, ensure_company_cost_center
+
 
 class _HttpSession:
     def __init__(self, base_url: str):
@@ -118,6 +124,8 @@ def main() -> None:
         payable_acc = frappe.db.get_value(
             "Company", company, "default_expense_claim_payable_account"
         ) or frappe.db.get_value("Account", {"company": company, "account_type": "Payable", "is_group": 0}, "name")
+        cost_center = ensure_company_cost_center(frappe, company)
+        assert cost_center, f"No active non-group Cost Center resolved for Company '{company}'"
 
         today = datetime.date.today()
         today_str = today.isoformat()
@@ -219,46 +227,34 @@ def main() -> None:
         print(f"[verify] Leave Application approve ({la_approve.name}) & reject ({la_reject.name}) verified.")
 
         # 5. Expense Claim Approve & Reject
-        ec_approve = frappe.get_doc(
-            {
-                "doctype": "Expense Claim",
-                "employee": employee,
-                "company": company,
-                "posting_date": today_str,
-                "expense_approver": "Administrator",
-                "payable_account": payable_acc,
-                "approval_status": "Draft",
-                "remark": "CI live approval test",
-                "expenses": [
-                    {
-                        "expense_date": today_str,
-                        "expense_type": ect,
-                        "amount": 55.0,
-                        "sanctioned_amount": 55.0,
-                    }
-                ],
-            }
-        ).insert(ignore_permissions=True)
-        ec_reject = frappe.get_doc(
-            {
-                "doctype": "Expense Claim",
-                "employee": employee,
-                "company": company,
-                "posting_date": today_str,
-                "expense_approver": "Administrator",
-                "payable_account": payable_acc,
-                "approval_status": "Draft",
-                "remark": "CI live rejection test",
-                "expenses": [
-                    {
-                        "expense_date": today_str,
-                        "expense_type": ect,
-                        "amount": 35.0,
-                        "sanctioned_amount": 35.0,
-                    }
-                ],
-            }
-        ).insert(ignore_permissions=True)
+        def _create_expense_claim(amount: float, remark: str):
+            ec_doc = frappe.get_doc(
+                {
+                    "doctype": "Expense Claim",
+                    "employee": employee,
+                    "company": company,
+                    "posting_date": today_str,
+                    "expense_approver": "Administrator",
+                    "payable_account": payable_acc,
+                    "cost_center": cost_center,
+                    "approval_status": "Draft",
+                    "remark": remark,
+                    "expenses": [
+                        {
+                            "expense_date": today_str,
+                            "expense_type": ect,
+                            "cost_center": cost_center,
+                            "amount": amount,
+                            "sanctioned_amount": amount,
+                        }
+                    ],
+                }
+            )
+            assign_expense_claim_cost_center(frappe, ec_doc, cost_center)
+            return ec_doc.insert(ignore_permissions=True)
+
+        ec_approve = _create_expense_claim(55.0, "CI live approval test")
+        ec_reject = _create_expense_claim(35.0, "CI live rejection test")
         frappe.db.commit()
 
         res = http.post_json(

@@ -206,6 +206,190 @@ def _ensure_company_payable_account(frappe, company_name: str) -> None:
             frappe.clear_document_cache("Company", company_name)
 
 
+def _is_valid_active_leaf_cost_center(frappe, cost_center: Optional[str], company_name: str) -> bool:
+    """Return True if `cost_center` exists, is active (disabled=0), non-group, and belongs to `company_name`."""
+    if not cost_center:
+        return False
+    row = frappe.db.get_value(
+        "Cost Center",
+        cost_center,
+        ["company", "is_group", "disabled"],
+        as_dict=True,
+    )
+    if not row:
+        return False
+    if isinstance(row, dict):
+        cc_company = row.get("company")
+        is_group = row.get("is_group")
+        disabled = row.get("disabled")
+    else:
+        cc_company = getattr(row, "company", None)
+        is_group = getattr(row, "is_group", 0)
+        disabled = getattr(row, "disabled", 0)
+    return cc_company == company_name and not int(is_group or 0) and not int(disabled or 0)
+
+
+def ensure_company_cost_center(frappe, company_name: str) -> str:
+    """
+    Find or create a valid active non-group Cost Center belonging to `company_name`
+    using ERPNext's Cost Center hierarchy, and assign it as the Company's default
+    Cost Center if unset or invalid.
+    """
+    if not company_name or not frappe.db.exists("DocType", "Cost Center"):
+        return ""
+
+    company_cc = frappe.db.get_value("Company", company_name, "cost_center")
+    if _is_valid_active_leaf_cost_center(frappe, company_cc, company_name):
+        return company_cc
+
+    abbr = frappe.db.get_value("Company", company_name, "abbr") or ""
+    preferred_leaf = f"Main - {abbr}" if abbr else None
+    leaf_cc = None
+
+    if preferred_leaf and _is_valid_active_leaf_cost_center(frappe, preferred_leaf, company_name):
+        leaf_cc = preferred_leaf
+    else:
+        leaf_cc = frappe.db.get_value(
+            "Cost Center",
+            {"company": company_name, "is_group": 0, "disabled": 0},
+            "name",
+        )
+
+    if not leaf_cc:
+        disabled_leaf = frappe.db.get_value(
+            "Cost Center",
+            {"company": company_name, "is_group": 0},
+            "name",
+        )
+        if disabled_leaf:
+            frappe.db.set_value("Cost Center", disabled_leaf, "disabled", 0)
+            leaf_cc = disabled_leaf
+
+    if not leaf_cc:
+        group_cc = frappe.db.get_value(
+            "Cost Center",
+            {"company": company_name, "is_group": 1, "disabled": 0},
+            "name",
+        )
+        if not group_cc:
+            disabled_group = frappe.db.get_value(
+                "Cost Center",
+                {"company": company_name, "is_group": 1},
+                "name",
+            )
+            if disabled_group:
+                frappe.db.set_value("Cost Center", disabled_group, "disabled", 0)
+                group_cc = disabled_group
+
+        if not group_cc:
+            root_doc = frappe.get_doc(
+                {
+                    "doctype": "Cost Center",
+                    "cost_center_name": company_name,
+                    "company": company_name,
+                    "is_group": 1,
+                    "disabled": 0,
+                    "parent_cost_center": None,
+                }
+            )
+            if hasattr(root_doc, "flags") and root_doc.flags is not None:
+                root_doc.flags.ignore_mandatory = True
+            root_doc.insert(ignore_permissions=True)
+            group_cc = root_doc.name
+
+        leaf_name = "Main"
+        candidate = f"{leaf_name} - {abbr}" if abbr else leaf_name
+        if frappe.db.exists("Cost Center", candidate):
+            leaf_name = "QA Main"
+            candidate = f"{leaf_name} - {abbr}" if abbr else leaf_name
+            idx = 2
+            while frappe.db.exists("Cost Center", candidate):
+                leaf_name = f"QA Main {idx}"
+                candidate = f"{leaf_name} - {abbr}" if abbr else leaf_name
+                idx += 1
+
+        leaf_doc = frappe.get_doc(
+            {
+                "doctype": "Cost Center",
+                "cost_center_name": leaf_name,
+                "company": company_name,
+                "is_group": 0,
+                "disabled": 0,
+                "parent_cost_center": group_cc,
+            }
+        )
+        leaf_doc.insert(ignore_permissions=True)
+        leaf_cc = leaf_doc.name
+
+    company_meta = frappe.get_meta("Company") if hasattr(frappe, "get_meta") else None
+    for fieldname in ("cost_center", "round_off_cost_center", "depreciation_cost_center"):
+        if company_meta and not company_meta.has_field(fieldname):
+            continue
+        current_val = frappe.db.get_value("Company", company_name, fieldname)
+        if not _is_valid_active_leaf_cost_center(frappe, current_val, company_name):
+            frappe.db.set_value("Company", company_name, fieldname, leaf_cc)
+    if hasattr(frappe, "clear_document_cache"):
+        frappe.clear_document_cache("Company", company_name)
+
+    return leaf_cc
+
+
+def assign_expense_claim_cost_center(frappe, expense_claim_doc, cost_center: str) -> bool:
+    """
+    Ensure `expense_claim_doc` and every row in `expense_claim_doc.expenses` have a
+    valid active non-group Cost Center belonging to `expense_claim_doc.company`.
+    Returns True if any field or expense row was updated.
+    """
+    company_name = getattr(expense_claim_doc, "company", None)
+    if not cost_center or not company_name:
+        return False
+
+    updated = False
+    if not _is_valid_active_leaf_cost_center(
+        frappe, getattr(expense_claim_doc, "cost_center", None), company_name
+    ):
+        expense_claim_doc.cost_center = cost_center
+        updated = True
+
+    expenses = (
+        expense_claim_doc.get("expenses")
+        if hasattr(expense_claim_doc, "get") and callable(expense_claim_doc.get)
+        else getattr(expense_claim_doc, "expenses", None)
+    ) or []
+    for row in expenses:
+        row_cc = row.get("cost_center") if isinstance(row, dict) else getattr(row, "cost_center", None)
+        if not _is_valid_active_leaf_cost_center(frappe, row_cc, company_name):
+            if isinstance(row, dict):
+                row["cost_center"] = cost_center
+            else:
+                row.cost_center = cost_center
+            updated = True
+
+    return updated
+
+
+def _ensure_draft_expense_claim_cost_centers(frappe, company_name: str, cost_center: str) -> int:
+    """Backfill valid Cost Center on any Draft Expense Claim rows missing one for `company_name`."""
+    if not cost_center or not frappe.db.exists("DocType", "Expense Claim"):
+        return 0
+
+    draft_claims = (
+        frappe.get_all(
+            "Expense Claim",
+            filters={"company": company_name, "docstatus": 0},
+            pluck="name",
+        )
+        or []
+    )
+    updated_count = 0
+    for claim_name in draft_claims:
+        ec_doc = frappe.get_doc("Expense Claim", claim_name)
+        if assign_expense_claim_cost_center(frappe, ec_doc, cost_center):
+            ec_doc.save(ignore_permissions=True)
+            updated_count += 1
+    return updated_count
+
+
 def _ensure_expense_claim_accounts(frappe, company_name: str) -> int:
     """
     Ensure 'Travel' exists and every Expense Claim Type (including HRMS built-ins like
@@ -587,6 +771,12 @@ def main() -> None:
                         _ensure_fiscal_year(frappe, yr)
 
                     _ensure_company_payable_account(frappe, company_name)
+                    cost_center = ensure_company_cost_center(frappe, company_name)
+                    ec_cc_updated = _ensure_draft_expense_claim_cost_centers(frappe, company_name, cost_center)
+                    print(
+                        f"[bootstrap] Cost Center '{cost_center}' ensured for Company '{company_name}' "
+                        f"({ec_cc_updated} draft Expense Claim(s) updated)."
+                    )
                     ect_updated = _ensure_expense_claim_accounts(frappe, company_name)
                     print(
                         f"[bootstrap] Expense Claim Type accounts ensured for Company '{company_name}' "
