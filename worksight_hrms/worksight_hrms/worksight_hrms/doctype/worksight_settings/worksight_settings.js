@@ -156,10 +156,18 @@ function enhanceWorkSightAccessibility(frm) {
 		}
 	});
 
-	document.querySelectorAll(".timeline-head h4, .comment-box h4").forEach((el) => {
-		el.setAttribute("role", "heading");
-		el.setAttribute("aria-level", "3");
-	});
+	document
+		.querySelectorAll(".form-footer h4, .timeline-head h4, .comment-box h4, .new-timeline h4")
+		.forEach((el) => {
+			if (el.parentNode) {
+				const h3 = document.createElement("h3");
+				for (const attr of el.attributes) {
+					h3.setAttribute(attr.name, attr.value);
+				}
+				h3.innerHTML = el.innerHTML;
+				el.parentNode.replaceChild(h3, el);
+			}
+		});
 }
 
 function bindAwayThresholdGuard(frm) {
@@ -196,6 +204,7 @@ frappe.ui.form.on("WorkSight Settings", {
 		frm._ws_raw_away_threshold = undefined;
 		bindAwayThresholdGuard(frm);
 		setTimeout(() => enhanceWorkSightAccessibility(frm), 0);
+		setTimeout(() => enhanceWorkSightAccessibility(frm), 400);
 		if (!frm.doc.api_key && !frm.doc.webhook_secret) {
 			frm.set_intro(
 				__(

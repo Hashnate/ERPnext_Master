@@ -350,13 +350,16 @@ class TestBugFixes(unittest.TestCase):
 			app_root / "worksight_hrms" / "doctype" / "worksight_settings" / "worksight_settings.js"
 		).read_text(encoding="utf-8")
 
-		self.assertIn("filter-popover", desk_js)
+		self.assertIn(".filter-popover.popover.show", desk_js)
+		self.assertIn("aria-describedby", desk_js)
 		self.assertIn("enhanceGlobalAccessibility", desk_js)
+		self.assertIn("bindRouterHooks", desk_js)
 		self.assertIn("#navbar-search", desk_js)
 		self.assertIn(".ql-editor", desk_js)
 		self.assertIn("widget.shortcut-widget-box:focus-visible", desk_css)
 		self.assertIn(".page-head h1.title-text", desk_css)
 		self.assertIn(".page-head h3.title-text", settings_js)
+		self.assertIn("document.createElement(\"h3\")", settings_js)
 		self.assertIn("aria-label", settings_js)
 
 	def test_bug_010_013_webhook_auth_and_malformed_json(self):
@@ -364,7 +367,15 @@ class TestBugFixes(unittest.TestCase):
 		from pathlib import Path
 		from types import SimpleNamespace
 
+		from worksight_hrms import _is_worksight_webhook_request
 		from worksight_hrms.api.webhook import receive_checkin
+
+		self.assertTrue(
+			_is_worksight_webhook_request(
+				SimpleNamespace(path="/api/method/worksight_hrms.api.webhook.receive_checkin")
+			)
+		)
+		self.assertFalse(_is_worksight_webhook_request(SimpleNamespace(path="/api/method/frappe.auth.get_logged_user")))
 
 		app_root = Path(__file__).resolve().parents[1]
 		settings_json = json.loads(
@@ -377,6 +388,15 @@ class TestBugFixes(unittest.TestCase):
 
 		self.db.singles["WorkSight Settings"]["enabled"] = 1
 		self.db.singles["WorkSight Settings"]["bearer_token"] = "tok_test_123"
+
+		# Authorization: Bearer header must also authenticate cleanly
+		self.frappe.request = SimpleNamespace(
+			headers={"Authorization": "Bearer tok_test_123"},
+			get_data=lambda: b'{"event":"webhook.test"}',
+		)
+		ok_res = receive_checkin()
+		self.assertTrue(ok_res["ok"])
+		self.assertEqual(ok_res["processed"], 1)
 
 		# Malformed JSON must raise ValidationError (HTTP 417), never unhandled JSONDecodeError (HTTP 500)
 		self.frappe.request = SimpleNamespace(

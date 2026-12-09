@@ -20,7 +20,7 @@
 			}
 			const candidates = Array.from(
 				document.querySelectorAll(
-					'.es-popover.filter-popover[data-state="open"], .es-popover[data-state="open"], .popover.show .filter-popover, .filter-popover:not(.hide)'
+					'.filter-popover.popover.show, .filter-popover.show, .popover.show .filter-popover, .es-popover.filter-popover[data-state="open"], .es-popover[data-state="open"]'
 				)
 			).filter(isElementVisible);
 			if (!candidates.length) {
@@ -29,13 +29,27 @@
 			const panel = candidates[candidates.length - 1];
 			const popoverWrapper = panel.closest(".es-popover, .popover") || panel;
 			const trigger =
-				(popoverWrapper.id && document.querySelector(`[aria-controls="${popoverWrapper.id}"]`)) ||
-				(panel.id && document.querySelector(`[aria-controls="${panel.id}"]`)) ||
-				document.querySelector('.filter-button[aria-expanded="true"], .filter-section .filter-button');
+				(popoverWrapper.id &&
+					document.querySelector(
+						`[aria-describedby="${popoverWrapper.id}"], [aria-controls="${popoverWrapper.id}"]`
+					)) ||
+				(panel.id &&
+					document.querySelector(
+						`[aria-describedby="${panel.id}"], [aria-controls="${panel.id}"]`
+					)) ||
+				document.querySelector(
+					'.filter-button[aria-expanded="true"], .filter-section .filter-button, .filter-button'
+				);
 
 			event.preventDefault();
 			event.stopPropagation();
 
+			if (window.jQuery && window.jQuery.fn && typeof window.jQuery.fn.popover === "function") {
+				if (trigger) {
+					window.jQuery(trigger).popover("hide");
+				}
+				window.jQuery(popoverWrapper).popover("hide");
+			}
 			if (popoverWrapper.hasAttribute("data-state")) {
 				popoverWrapper.setAttribute("data-state", "closed");
 			}
@@ -43,7 +57,7 @@
 			if (panel !== popoverWrapper) {
 				panel.classList.add("hide");
 			}
-			if (trigger && trigger.getAttribute("aria-expanded") === "true") {
+			if (isElementVisible(popoverWrapper) && trigger) {
 				trigger.click();
 			}
 			if (isElementVisible(popoverWrapper)) {
@@ -94,7 +108,10 @@
 			}
 		});
 
-		const route = (window.frappe && frappe.get_route_str && frappe.get_route_str()) || "";
+		const route =
+			((window.frappe && frappe.get_route_str && frappe.get_route_str()) || "") +
+			" " +
+			(window.location?.pathname || "");
 		if (route.toLowerCase().includes("worksight")) {
 			const titleHeading = root.querySelector(".page-head h3.title-text");
 			if (titleHeading && titleHeading.parentNode) {
@@ -105,12 +122,20 @@
 				h1.innerHTML = titleHeading.innerHTML;
 				titleHeading.parentNode.replaceChild(h1, titleHeading);
 			}
-			root.querySelectorAll(".form-section .section-head, .timeline-head h4, .comment-box h4").forEach((el) => {
-				if (el.tagName === "H4") {
-					el.setAttribute("role", "heading");
-					el.setAttribute("aria-level", "3");
-				}
-			});
+			root
+				.querySelectorAll(
+					".form-footer h4, .timeline-head h4, .comment-box h4, .new-timeline h4, .form-section h4"
+				)
+				.forEach((el) => {
+					if (el.parentNode) {
+						const h3 = document.createElement("h3");
+						for (const attr of el.attributes) {
+							h3.setAttribute(attr.name, attr.value);
+						}
+						h3.innerHTML = el.innerHTML;
+						el.parentNode.replaceChild(h3, el);
+					}
+				});
 		}
 	}
 
@@ -120,17 +145,29 @@
 		enhanceGlobalAccessibility();
 	}
 
-	if (document.readyState === "loading") {
-		document.addEventListener("DOMContentLoaded", runDomEnhancements);
-	} else {
-		runDomEnhancements();
+	function bindRouterHooks() {
+		if (window.frappe && frappe.router && typeof frappe.router.on === "function" && !window.__ws_router_bound) {
+			window.__ws_router_bound = true;
+			frappe.router.on("change", () => {
+				setTimeout(runDomEnhancements, 150);
+				setTimeout(runDomEnhancements, 600);
+			});
+		}
 	}
 
-	if (window.frappe && frappe.router && typeof frappe.router.on === "function") {
-		frappe.router.on("change", () => {
-			setTimeout(runDomEnhancements, 150);
+	if (document.readyState === "loading") {
+		document.addEventListener("DOMContentLoaded", () => {
+			runDomEnhancements();
+			bindRouterHooks();
 		});
+	} else {
+		runDomEnhancements();
+		bindRouterHooks();
 	}
+	window.addEventListener("load", () => {
+		runDomEnhancements();
+		bindRouterHooks();
+	});
 
 	if (typeof MutationObserver !== "undefined") {
 		const observer = new MutationObserver((mutations) => {
