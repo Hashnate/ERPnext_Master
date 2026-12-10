@@ -208,10 +208,18 @@ def send_customer_overdue_email(
     try:
         import frappe
         settings = frappe.get_single("Telegram Settings")
-        if not getattr(settings, "enable_customer_email_reminders", 0):
+        if getattr(settings, "enable_customer_email_reminders", 0) not in (1, True, "1", "true", "True"):
             return False, "Customer email reminders are disabled in Telegram Settings."
     except Exception:
         return False, "Could not verify customer email reminder toggle."
+
+    recipient_list = (
+        [e.strip() for e in customer_email.replace(";", ",").split(",") if e.strip() and "@" in e]
+        if isinstance(customer_email, str)
+        else []
+    )
+    if not recipient_list:
+        return False, "No valid customer email address specified."
 
     safe_customer = html.escape(str(customer_name))
     safe_invoice = html.escape(str(invoice_name))
@@ -234,7 +242,7 @@ def send_customer_overdue_email(
     """
 
     return send_email_notification(
-        recipients=[customer_email],
+        recipients=recipient_list,
         subject=subject,
         message=message,
         reference_doctype="Sales Invoice",

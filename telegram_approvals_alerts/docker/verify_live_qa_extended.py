@@ -658,15 +658,74 @@ def main() -> None:
 
             settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
             orig_flag = settings.enable_customer_email_reminders
+            contact_only_cust = "QA Contact Only Customer"
+            contact_only_email = "qa-contact-only@agrimart.mock"
+            created_inv_name = None
             try:
+                if not frappe.db.exists("Customer", contact_only_cust):
+                    cg = frappe.get_all("Customer Group", filters={"is_group": 0}, limit=1, pluck="name")[0]
+                    ter = frappe.get_all("Territory", filters={"is_group": 0}, limit=1, pluck="name")[0]
+                    frappe.get_doc(
+                        {
+                            "doctype": "Customer",
+                            "customer_name": contact_only_cust,
+                            "customer_group": cg,
+                            "territory": ter,
+                            # Intentionally leave Customer.email_id blank (standard ERPNext UI behavior)
+                        }
+                    ).insert(ignore_permissions=True)
+
+                inv_contact = frappe.get_doc(
+                    {
+                        "doctype": "Sales Invoice",
+                        "customer": contact_only_cust,
+                        "company": company,
+                        "currency": "USD",
+                        "set_posting_time": 1,
+                        "posting_date": (today - datetime.timedelta(days=15)).isoformat(),
+                        "due_date": (today - datetime.timedelta(days=5)).isoformat(),
+                        "contact_email": contact_only_email,
+                        "items": [{"item_code": item_code, "qty": 1, "rate": 125.0}],
+                    }
+                )
+                inv_contact.insert(ignore_permissions=True)
+                inv_contact.submit()
+                created_inv_name = inv_contact.name
+
                 settings.enable_customer_email_reminders = 1
                 settings.save(ignore_permissions=True)
                 frappe.db.commit()
+
+                before_eq_count = frappe.db.count(
+                    "Email Queue", {"reference_doctype": "Sales Invoice", "reference_name": created_inv_name}
+                )
 
                 c_res, r_res = http.post_json(
                     "/api/method/telegram_approvals_alerts.api.mock_testing.trigger_overdue_reminders", {}
                 )
                 assert c_res == 200 and r_res["message"]["status"] == "executed"
+                frappe.db.commit()
+
+                after_eq_count = frappe.db.count(
+                    "Email Queue", {"reference_doctype": "Sales Invoice", "reference_name": created_inv_name}
+                )
+                assert after_eq_count > before_eq_count, (
+                    f"No Email Queue entry created for {created_inv_name} (before={before_eq_count}, after={after_eq_count})"
+                )
+
+                latest_logs = frappe.get_all(
+                    "Telegram Log",
+                    filters={"action": "overdue_alert", "status": "Success"},
+                    fields=["response_payload"],
+                    order_by="creation desc",
+                    limit=1,
+                )
+                assert latest_logs, "Expected overdue_alert Telegram Log entry"
+                log_payload = json.loads(latest_logs[0]["response_payload"] or "{}")
+                assert int(log_payload.get("customer_emails_sent", 0)) >= 1, (
+                    f"Expected customer_emails_sent >= 1, got {log_payload}"
+                )
+
                 flush_email_queue()
                 frappe.db.commit()
 
@@ -679,9 +738,30 @@ def main() -> None:
                     if any("billing@agrimart.mock" in (t.get("Address", "")) for t in (m.get("To") or []))
                     and "Friendly Payment Reminder" in (m.get("Subject") or "")
                 ]
+                contact_only_msgs = [
+                    m
+                    for m in msgs
+                    if any(contact_only_email in (t.get("Address", "")) for t in (m.get("To") or []))
+                    and "Friendly Payment Reminder" in (m.get("Subject") or "")
+                ]
                 assert customer_msgs, f"Customer overdue email to billing@agrimart.mock not found in Mailpit ({len(msgs)} total)"
-                return f"Mailpit captured {len(customer_msgs)} customer overdue reminder email(s) for billing@agrimart.mock"
+                assert contact_only_msgs, (
+                    f"Customer overdue email to {contact_only_email} (from Sales Invoice.contact_email) "
+                    f"not found in Mailpit ({len(msgs)} total)"
+                )
+                return (
+                    f"Email Queue created & Mailpit captured {len(customer_msgs)} email(s) for billing@agrimart.mock "
+                    f"and {len(contact_only_msgs)} email(s) for {contact_only_email} "
+                    f"(customer_emails_sent={log_payload.get('customer_emails_sent')})"
+                )
             finally:
+                if created_inv_name and frappe.db.exists("Sales Invoice", created_inv_name):
+                    try:
+                        inv_doc = frappe.get_doc("Sales Invoice", created_inv_name)
+                        if inv_doc.docstatus == 1:
+                            inv_doc.cancel()
+                    except Exception:
+                        pass
                 settings = _reload_fresh(frappe, "Telegram Settings", "Telegram Settings")
                 settings.enable_customer_email_reminders = orig_flag
                 settings.save(ignore_permissions=True)
