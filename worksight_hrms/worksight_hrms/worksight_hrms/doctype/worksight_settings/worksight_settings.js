@@ -127,26 +127,49 @@ function enhanceWorkSightAccessibility(frm) {
 	});
 
 	// BUG-002: Ensure page heading hierarchy (h1 -> h2 -> h3) and navbar/comment aria-labels
-	const titleHeading = document.querySelector(".page-head h3.title-text");
-	if (titleHeading && titleHeading.parentNode) {
-		const h1 = document.createElement("h1");
-		for (const attr of titleHeading.attributes) {
-			h1.setAttribute(attr.name, attr.value);
+	document.querySelectorAll(".page-head h3.title-text").forEach((titleHeading) => {
+		if (titleHeading.parentNode) {
+			const h1 = document.createElement("h1");
+			for (const attr of titleHeading.attributes) {
+				h1.setAttribute(attr.name, attr.value);
+			}
+			h1.setAttribute("role", "heading");
+			h1.setAttribute("aria-level", "1");
+			h1.innerHTML = titleHeading.innerHTML;
+			titleHeading.parentNode.replaceChild(h1, titleHeading);
 		}
-		h1.innerHTML = titleHeading.innerHTML;
-		titleHeading.parentNode.replaceChild(h1, titleHeading);
-	}
+	});
+	document.querySelectorAll(".page-head .title-area").forEach((titleArea) => {
+		if (!titleArea.querySelector('h1, [role="heading"][aria-level="1"]')) {
+			const titleEl =
+				titleArea.querySelector('[aria-current="page"], .breadcrumb-item:last-child, .title-text') ||
+				titleArea.firstElementChild;
+			if (titleEl && !titleEl.classList.contains("page-indicator-pill")) {
+				titleEl.setAttribute("role", "heading");
+				titleEl.setAttribute("aria-level", "1");
+			}
+		}
+	});
 
 	const navbarSearch = document.querySelector("#navbar-search");
-	if (navbarSearch && !navbarSearch.getAttribute("aria-label")) {
+	if (
+		navbarSearch &&
+		!navbarSearch.getAttribute("aria-label") &&
+		!navbarSearch.getAttribute("aria-labelledby")
+	) {
 		navbarSearch.setAttribute("aria-label", __("Search or type a command"));
 	}
 
-	document.querySelectorAll('.ql-editor[contenteditable="true"], .comment-box .ql-editor').forEach((editor) => {
-		if (!editor.getAttribute("aria-label")) {
-			editor.setAttribute("aria-label", __("Add a comment"));
-		}
-	});
+	document
+		.querySelectorAll('.ql-editor[contenteditable="true"], .comment-box .ql-editor, .ql-editor')
+		.forEach((editor) => {
+			if (!editor.getAttribute("role")) {
+				editor.setAttribute("role", "textbox");
+			}
+			if (!editor.getAttribute("aria-label") && !editor.getAttribute("aria-labelledby")) {
+				editor.setAttribute("aria-label", __("Add a comment"));
+			}
+		});
 
 	const sectionHeads = root.querySelectorAll(".section-head");
 	sectionHeads.forEach((el) => {
@@ -157,7 +180,9 @@ function enhanceWorkSightAccessibility(frm) {
 	});
 
 	document
-		.querySelectorAll(".form-footer h4, .timeline-head h4, .comment-box h4, .new-timeline h4")
+		.querySelectorAll(
+			".form-footer h4, .timeline-head h4, .comment-box h4, .new-timeline h4, .form-section h4, .layout-main-section h4"
+		)
 		.forEach((el) => {
 			if (el.parentNode) {
 				const h3 = document.createElement("h3");

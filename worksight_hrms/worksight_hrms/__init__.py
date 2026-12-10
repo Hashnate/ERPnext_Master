@@ -44,6 +44,21 @@ def _install_webhook_request_compat() -> None:
 		_ws_validate_oauth._ws_patched = True
 		frappe_auth.validate_oauth = _ws_validate_oauth
 
+	if hasattr(frappe_auth, "validate_auth") and not getattr(frappe_auth.validate_auth, "_ws_patched", False):
+		orig_validate_auth = frappe_auth.validate_auth
+
+		def _ws_validate_auth():
+			if _is_worksight_webhook_request():
+				return
+			return orig_validate_auth()
+
+		_ws_validate_auth._ws_patched = True
+		frappe_auth.validate_auth = _ws_validate_auth
+		if hasattr(frappe_app, "validate_auth"):
+			frappe_app.validate_auth = _ws_validate_auth
+	elif hasattr(frappe_app, "validate_auth") and not getattr(frappe_app.validate_auth, "_ws_patched", False):
+		frappe_app.validate_auth = frappe_auth.validate_auth
+
 	if hasattr(frappe_app, "make_form_dict") and not getattr(frappe_app.make_form_dict, "_ws_patched", False):
 		orig_make_form_dict = frappe_app.make_form_dict
 
@@ -58,6 +73,11 @@ def _install_webhook_request_compat() -> None:
 
 		_ws_make_form_dict._ws_patched = True
 		frappe_app.make_form_dict = _ws_make_form_dict
+
+
+def install_webhook_request_compat() -> None:
+	"""Public hook entrypoint to ensure webhook compatibility patches are installed before auth."""
+	_install_webhook_request_compat()
 
 
 _install_webhook_request_compat()

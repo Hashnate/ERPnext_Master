@@ -18,6 +18,7 @@ add_to_apps_screen = [
 
 after_install = "worksight_hrms.worksight_hrms.install.after_install"
 after_migrate = "worksight_hrms.worksight_hrms.install.after_migrate"
+before_request = ["worksight_hrms.install_webhook_request_compat"]
 
 app_include_css = "/assets/worksight_hrms/css/worksight_desk.css"
 app_include_js = "/assets/worksight_hrms/js/worksight_desk.js"
