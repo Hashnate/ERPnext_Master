@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import yaml
+import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent.parent
 DOCKER_DIR = PLUGIN_ROOT / "docker"
@@ -159,6 +159,9 @@ def test_bootstrap_configures_env_driven_ssl_smtp_without_hardcoding(tmp_path, m
 
 
 def test_telegram_live_qa_workflow_keeps_mock_default_and_gates_live_runs():
+    if not WORKFLOW_PATH.exists():
+        pytest.skip("Repo-root .github/workflows is not present in isolated plugin test container")
+    yaml = pytest.importorskip("yaml")
     data = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
     # PyYAML parses bare `on:` as boolean True
     on_block = data.get("on") if "on" in data else data.get(True)
