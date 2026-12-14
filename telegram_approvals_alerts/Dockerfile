@@ -33,19 +33,37 @@ RUN bench init \
     --verbose \
     /home/frappe/frappe-bench
 
+ARG PREINSTALL_TELEGRAM_APP=1
+ARG INSTALL_APP_INSTALLER=0
+ARG APP_INSTALLER_REPO=https://github.com/AJFRISNA1219/App-installer.git
+ARG APP_INSTALLER_BRANCH=risna
+
+# Optional App Installer installation for live App Installer QA
+RUN if [ "$INSTALL_APP_INSTALLER" = "1" ]; then \
+      cd /home/frappe/frappe-bench && \
+      bench get-app --branch "$APP_INSTALLER_BRANCH" --skip-assets "$APP_INSTALLER_REPO" && \
+      /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir -e /home/frappe/frappe-bench/apps/app_installer; \
+    fi
+
 # Copy custom app source and install into bench virtualenv (plus pytest for in-container verification)
-COPY --chown=frappe:0 . /home/frappe/frappe-bench/apps/telegram_approvals_alerts
+COPY --chown=frappe:0 . /tmp/telegram_approvals_alerts_src
 
 RUN cd /home/frappe/frappe-bench && \
-    /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir \
-      -e /home/frappe/frappe-bench/apps/telegram_approvals_alerts \
-      pytest && \
+    if [ "$PREINSTALL_TELEGRAM_APP" = "1" ]; then \
+      cp -a /tmp/telegram_approvals_alerts_src /home/frappe/frappe-bench/apps/telegram_approvals_alerts && \
+      /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir \
+        -e /home/frappe/frappe-bench/apps/telegram_approvals_alerts \
+        pytest; \
+    else \
+      /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir pytest; \
+    fi && \
+    rm -rf /tmp/telegram_approvals_alerts_src && \
     ls -1 apps > sites/apps.txt && \
     echo "{}" > sites/common_site_config.json && \
     cp -r sites/assets assets && \
     rm -rf sites/assets && \
     mkdir -p sites/mock_telegram_logs && \
-    find apps -mindepth 1 -path "*/.git" | xargs rm -rf && \
+    find apps -mindepth 1 -path "*/.git" ! -path "apps/app_installer/.git" | xargs rm -rf && \
     chmod -R g=u /home/frappe/frappe-bench
 
 # ==============================================================================
@@ -56,6 +74,9 @@ FROM frappe/base:v15 AS runtime
 LABEL maintainer="Telegram Approvals Team"
 LABEL description="ERPNext v15 + HRMS v15 + telegram_approvals_alerts Custom App"
 LABEL app="telegram_approvals_alerts"
+
+USER root
+RUN command -v git >/dev/null 2>&1 || (apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*)
 
 USER frappe
 WORKDIR /home/frappe/frappe-bench

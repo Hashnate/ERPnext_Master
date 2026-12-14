@@ -1,0 +1,69 @@
+# Compose override for live App Installer QA so bench apps, virtualenv, and assets
+# are shared across backend, queue-long/short, scheduler, frontend, and websocket.
+
+services:
+  configurator:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  create-site:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  backend:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  frontend:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  websocket:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+
+  queue-short:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  queue-long:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+  scheduler:
+    volumes:
+      - sites:/home/frappe/frappe-bench/sites
+      - logs:/home/frappe/frappe-bench/logs
+      - bench-apps:/home/frappe/frappe-bench/apps
+      - bench-env:/home/frappe/frappe-bench/env
+      - bench-assets:/home/frappe/frappe-bench/assets
+
+volumes:
+  bench-apps:
+  bench-env:
+  bench-assets:

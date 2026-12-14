@@ -8,6 +8,23 @@ on:
       - 'telegram_approvals_alerts/**'
       - '.github/workflows/telegram-live-qa.yml'
   workflow_dispatch:
+    inputs:
+      run_app_installer_e2e:
+        description: 'Install telegram_approvals_alerts via App Installer on live ERPNext + HRMS'
+        type: boolean
+        default: true
+      run_live_smtp:
+        description: 'Run live SMTP email delivery test via mail.hashnate.com:465 SSL/TLS (manual only)'
+        type: boolean
+        default: false
+      run_live_telegram:
+        description: 'Run live Telegram Bot API + getUpdates callback bridge (manual only)'
+        type: boolean
+        default: false
+      telegram_bridge_timeout:
+        description: 'Seconds to wait for real Telegram button taps when run_live_telegram=true'
+        type: string
+        default: '180'
 
 permissions:
   contents: read
@@ -56,7 +73,7 @@ jobs:
           retention-days: 30
 
   live-erpnext-hrms-qa:
-    name: Live ERPNext v15 + HRMS + Mailpit + Gunicorn QA
+    name: Live ERPNext v15 + HRMS + App Installer + QA
     needs: offline-and-mock-tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -64,6 +81,24 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Determine QA Mode Flags
+        id: mode
+        run: |
+          APP_INST_E2E="true"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.run_app_installer_e2e }}" = "false" ]; then
+            APP_INST_E2E="false"
+          fi
+          echo "app_installer_e2e=${APP_INST_E2E}" >> "$GITHUB_OUTPUT"
+          if [ "$APP_INST_E2E" = "true" ]; then
+            echo "preinstall_telegram=0" >> "$GITHUB_OUTPUT"
+            echo "install_app_installer=1" >> "$GITHUB_OUTPUT"
+            echo "compose_files=-f docker-compose.yml -f docker-compose.app-installer-qa.yml" >> "$GITHUB_OUTPUT"
+          else
+            echo "preinstall_telegram=1" >> "$GITHUB_OUTPUT"
+            echo "install_app_installer=0" >> "$GITHUB_OUTPUT"
+            echo "compose_files=-f docker-compose.yml" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Free Runner Disk Space for ERPNext v15 + HRMS Build
         run: |
@@ -73,17 +108,22 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build Full ERPNext v15 + HRMS v15 + telegram_approvals_alerts Image
+      - name: Build ERPNext v15 + HRMS v15 Image
         uses: docker/build-push-action@v6
         with:
           context: ./telegram_approvals_alerts
           file: ./telegram_approvals_alerts/Dockerfile
           load: true
           tags: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          build-args: |
+            PREINSTALL_TELEGRAM_APP=${{ steps.mode.outputs.preinstall_telegram }}
+            INSTALL_APP_INSTALLER=${{ steps.mode.outputs.install_app_installer }}
+            APP_INSTALLER_REPO=https://github.com/AJFRISNA1219/App-installer.git
+            APP_INSTALLER_BRANCH=risna
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Start Full Compose Stack & Run Baseline + Extended Live QA
+      - name: Start Compose Stack, Install via App Installer & Run Mock QA
         working-directory: ./telegram_approvals_alerts
         run: |
           set -euo pipefail
@@ -107,63 +147,96 @@ jobs:
           ENABLE_CUSTOMER_EMAIL_REMINDERS=0
           EOF
 
-          docker compose up -d
+          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
+          $COMPOSE_CMD up -d
 
           echo "Waiting for create-site to finish provisioning..."
           for i in $(seq 1 90); do
-            STATUS=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "pending")
+            STATUS=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$($COMPOSE_CMD ps -a -q create-site)" 2>/dev/null || echo "pending")
             echo "[$i/90] create-site status: $STATUS"
             if [ "$STATUS" = "exited:0" ]; then
               break
             elif echo "$STATUS" | grep -q "^exited:"; then
-              docker compose logs create-site | tee ../qa-artifacts/live/create_site_failure.log
+              $COMPOSE_CMD logs create-site | tee ../qa-artifacts/live/create_site_failure.log
               exit 1
             fi
             sleep 5
           done
 
-          FINAL_CREATE_SITE=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$(docker compose ps -a -q create-site)" 2>/dev/null || echo "unknown")
+          FINAL_CREATE_SITE=$(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$($COMPOSE_CMD ps -a -q create-site)" 2>/dev/null || echo "unknown")
           if [ "$FINAL_CREATE_SITE" != "exited:0" ]; then
             echo "create-site did not exit cleanly: $FINAL_CREATE_SITE"
-            docker compose logs create-site | tee ../qa-artifacts/live/create_site_timeout.log
+            $COMPOSE_CMD logs create-site | tee ../qa-artifacts/live/create_site_timeout.log
             exit 1
           fi
+
+          wait_for_ping() {
+            local ok=0
+            for i in $(seq 1 36); do
+              if curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null; then
+                ok=1
+                break
+              fi
+              sleep 5
+            done
+            if [ "$ok" != "1" ]; then
+              echo "ERPNext frontend failed to become healthy"
+              exit 1
+            fi
+          }
 
           echo "Waiting for ERPNext frontend health..."
-          PING_OK=0
-          for i in $(seq 1 36); do
-            if curl -sf http://127.0.0.1:8080/api/method/ping; then
-              PING_OK=1
-              break
-            fi
-            sleep 5
-          done
-          if [ "$PING_OK" != "1" ]; then
-            echo "ERPNext frontend failed to become healthy"
-            exit 1
+          wait_for_ping
+
+          $COMPOSE_CMD exec -T backend mkdir -p /tmp/qa_docker
+          $COMPOSE_CMD cp docker/. backend:/tmp/qa_docker
+
+          if [ "${{ steps.mode.outputs.app_installer_e2e }}" = "true" ]; then
+            echo "=== Recording initial apps before App Installer installation ==="
+            $COMPOSE_CMD exec -T backend bench --site frontend list-apps | tee ../qa-artifacts/live/installed_apps_before_plugin.txt
+
+            echo "=== Installing telegram_approvals_alerts via App Installer ==="
+            $COMPOSE_CMD exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+              /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_app_installer_live.py \
+              2>&1 | tee ../qa-artifacts/live/verify_app_installer_live.log
+
+            $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/app_installer_verification.json ../qa-artifacts/live/app_installer_verification.json || true
+            $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/app_installer_install_log.txt ../qa-artifacts/live/app_installer_install_log.txt || true
+
+            echo "=== Restarting workers & web backend after App Installer install ==="
+            $COMPOSE_CMD restart backend queue-short queue-long scheduler websocket
+            wait_for_ping
+
+            echo "=== Running bootstrap_tester_data after App Installer install ==="
+            $COMPOSE_CMD exec -T -e SITE_NAME=frontend -e SEED_DEMO_DATA=1 -e MOCK_TELEGRAM_MODE=1 -e TELEGRAM_MOCK_MODE=1 backend \
+              /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py \
+              2>&1 | tee ../qa-artifacts/live/bootstrap_post_app_installer.log
           fi
 
-          docker compose ps | tee ../qa-artifacts/live/compose_ps.txt
-          docker compose exec -T backend bench --site frontend list-apps | tee ../qa-artifacts/live/installed_apps.txt
-          docker compose exec -T backend bench --site frontend scheduler status | tee ../qa-artifacts/live/scheduler_status.txt || true
+          $COMPOSE_CMD ps | tee ../qa-artifacts/live/compose_ps.txt
+          $COMPOSE_CMD exec -T backend bench --site frontend list-apps | tee ../qa-artifacts/live/installed_apps.txt
+          $COMPOSE_CMD exec -T backend bench --site frontend scheduler status | tee ../qa-artifacts/live/scheduler_status.txt || true
 
-          echo "=== Running Baseline Live Stack Verification ==="
-          docker compose exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
-            /home/frappe/frappe-bench/env/bin/python -u \
-            /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_stack.py \
+          echo "=== Running In-Container Pytest Suite on Installed Plugin ==="
+          $COMPOSE_CMD exec -T backend /home/frappe/frappe-bench/env/bin/pytest -v --tb=short \
+            /home/frappe/frappe-bench/apps/telegram_approvals_alerts \
+            2>&1 | tee ../qa-artifacts/live/in_container_pytest.log
+
+          echo "=== Running Baseline Live Stack Verification (Mock Mode) ==="
+          $COMPOSE_CMD exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_stack.py \
             2>&1 | tee ../qa-artifacts/live/verify_live_stack.log
 
-          echo "=== Running Extended Live QA Verification ==="
-          docker compose exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
-            /home/frappe/frappe-bench/env/bin/python -u \
-            /home/frappe/frappe-bench/apps/telegram_approvals_alerts/docker/verify_live_qa_extended.py \
+          echo "=== Running Extended Live QA Verification (Mock Mode) ==="
+          $COMPOSE_CMD exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
+            /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_qa_extended.py \
             2>&1 | tee ../qa-artifacts/live/verify_live_qa_extended.log
 
           echo "=== Capturing Mailpit, Mock Logs & Screenshots ==="
           curl -sf http://127.0.0.1:8025/api/v1/messages > ../qa-artifacts/live/mailpit_messages.json || true
-          docker compose cp backend:/home/frappe/frappe-bench/sites/live_qa_results.json ../qa-artifacts/live/live_qa_results.json || true
-          docker compose cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_session.log ../qa-artifacts/live/mock_telegram_session.log || true
-          docker compose cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_messages.jsonl ../qa-artifacts/live/mock_telegram_messages.jsonl || true
+          $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_qa_results.json ../qa-artifacts/live/live_qa_results.json || true
+          $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_session.log ../qa-artifacts/live/mock_telegram_session.log || true
+          $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_messages.jsonl ../qa-artifacts/live/mock_telegram_messages.jsonl || true
 
           if command -v google-chrome >/dev/null 2>&1; then
             google-chrome --headless --no-sandbox --disable-gpu --window-size=1280,800 \
@@ -172,30 +245,164 @@ jobs:
               --screenshot=../qa-artifacts/live/02_mailpit_inbox.png http://127.0.0.1:8025 || true
           fi
 
+      - name: Run Optional Live SMTP Verification (Manual Trigger Only)
+        if: github.event_name == 'workflow_dispatch' && inputs.run_live_smtp == true
+        working-directory: ./telegram_approvals_alerts
+        env:
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_TEST_RECIPIENT: ${{ secrets.SMTP_TEST_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SMTP_PASSWORD}" ]; then
+            echo "::error::SMTP_PASSWORD GitHub Secret is not configured. Add it in repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          TARGET_EMAIL="${SMTP_TEST_RECIPIENT:-risna@hashnate.com}"
+          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
+          echo "=== Configuring Live SSL/TLS SMTP Account (mail.hashnate.com:465) ==="
+          $COMPOSE_CMD exec -T \
+            -e SITE_NAME=frontend \
+            -e SEED_DEMO_DATA=0 \
+            -e MOCK_TELEGRAM_MODE=1 \
+            -e TELEGRAM_MOCK_MODE=1 \
+            -e SMTP_HOST=mail.hashnate.com \
+            -e SMTP_PORT=465 \
+            -e SMTP_USE_SSL=1 \
+            -e SMTP_USE_TLS=0 \
+            -e SMTP_USER=risna@hashnate.com \
+            -e SMTP_SENDER_EMAIL=risna@hashnate.com \
+            -e SMTP_PASSWORD="$SMTP_PASSWORD" \
+            backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py
+
+          echo "=== Verifying Live SMTP Delivery ==="
+          $COMPOSE_CMD exec -T \
+            -e PYTHONUNBUFFERED=1 \
+            -e RUN_LIVE_SMTP=1 \
+            -e SITE_NAME=frontend \
+            -e SMTP_USER=risna@hashnate.com \
+            -e SMTP_TEST_RECIPIENT="$TARGET_EMAIL" \
+            backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_smtp.py \
+            2>&1 | tee ../qa-artifacts/live/verify_live_smtp.log
+
+          $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_smtp_results.json ../qa-artifacts/live/live_smtp_results.json || true
+
+      - name: Run Optional Live Telegram Bot API + Callback Bridge (Manual Trigger Only)
+        if: github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true
+        working-directory: ./telegram_approvals_alerts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
+          TELEGRAM_ACCOUNTS_CHAT_ID: ${{ secrets.TELEGRAM_ACCOUNTS_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_OWNER_CHAT_ID}" ]; then
+            echo "::error::TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID GitHub Secrets must be configured."
+            exit 1
+          fi
+          ACCOUNTS_CHAT="${TELEGRAM_ACCOUNTS_CHAT_ID:-$TELEGRAM_OWNER_CHAT_ID}"
+          WEBHOOK_SEC="${TELEGRAM_WEBHOOK_SECRET:-cloud_qa_webhook_secret}"
+
+          cat << 'EOF' > .env
+          ERPNEXT_TELEGRAM_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
+          SITE_NAME=frontend
+          ERPNEXT_PORT=8080
+          MAILPIT_UI_PORT=8025
+          ADMIN_PASSWORD=ci_test_admin_password
+          MYSQL_ROOT_PASSWORD=ci_test_db_password
+          SEED_DEMO_DATA=0
+          MOCK_TELEGRAM_MODE=0
+          TELEGRAM_MOCK_MODE=0
+          ENABLE_PO_APPROVAL=1
+          ENABLE_LEAVE_APPROVAL=1
+          ENABLE_EXPENSE_APPROVAL=1
+          ENABLE_DAILY_SUMMARY=1
+          ENABLE_OVERDUE_REMINDERS=1
+          ENABLE_CUSTOMER_EMAIL_REMINDERS=0
+          EOF
+
+          export TELEGRAM_ACCOUNTS_CHAT_ID="${ACCOUNTS_CHAT}"
+          export TELEGRAM_WEBHOOK_SECRET="${WEBHOOK_SEC}"
+          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
+          $COMPOSE_CMD up -d --no-deps --force-recreate backend queue-short queue-long scheduler
+
+          for i in $(seq 1 36); do
+            if curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null; then
+              break
+            fi
+            sleep 5
+          done
+
+          $COMPOSE_CMD cp docker/. backend:/tmp/qa_docker
+          $COMPOSE_CMD exec -T \
+            -e SITE_NAME=frontend \
+            -e SEED_DEMO_DATA=0 \
+            -e MOCK_TELEGRAM_MODE=0 \
+            -e TELEGRAM_MOCK_MODE=0 \
+            -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
+            -e TELEGRAM_WEBHOOK_SECRET="$WEBHOOK_SEC" \
+            -e TELEGRAM_OWNER_CHAT_ID="$TELEGRAM_OWNER_CHAT_ID" \
+            -e TELEGRAM_ACCOUNTS_CHAT_ID="$ACCOUNTS_CHAT" \
+            backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py
+
+          $COMPOSE_CMD exec -T \
+            -e PYTHONUNBUFFERED=1 \
+            -e RUN_LIVE_TELEGRAM=1 \
+            -e SITE_NAME=frontend \
+            -e BRIDGE_TIMEOUT_SECONDS="${{ inputs.telegram_bridge_timeout }}" \
+            -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
+            -e TELEGRAM_WEBHOOK_SECRET="$WEBHOOK_SEC" \
+            -e TELEGRAM_OWNER_CHAT_ID="$TELEGRAM_OWNER_CHAT_ID" \
+            backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_telegram_bridge.py \
+            2>&1 | tee ../qa-artifacts/live/verify_live_telegram.log
+
+          $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_telegram_results.json ../qa-artifacts/live/live_telegram_results.json || true
+
       - name: Collect Container Logs & Publish Step Summary
         if: always()
         working-directory: ./telegram_approvals_alerts
         run: |
           mkdir -p ../qa-artifacts/live
+          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
           if [ -f .env ]; then
-            docker compose ps -a > ../qa-artifacts/live/compose_ps_final.txt 2>&1 || true
-            docker compose logs --tail=150 configurator create-site backend frontend mariadb scheduler queue-short > ../qa-artifacts/live/docker_compose_tail.log 2>&1 || true
-            docker compose logs --tail=80 create-site > ../qa-artifacts/live/create_site_tail.log 2>&1 || true
+            $COMPOSE_CMD ps -a > ../qa-artifacts/live/compose_ps_final.txt 2>&1 || true
+            $COMPOSE_CMD logs --tail=150 configurator create-site backend frontend mariadb scheduler queue-short queue-long > ../qa-artifacts/live/docker_compose_tail.log 2>&1 || true
+            $COMPOSE_CMD logs --tail=80 create-site > ../qa-artifacts/live/create_site_tail.log 2>&1 || true
           fi
-          if [ -f ../qa-artifacts/live/live_qa_results.json ]; then
-            python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true
-          import json
-          data = json.load(open("../qa-artifacts/live/live_qa_results.json"))
-          print("### Live ERPNext v15 + HRMS QA Summary\n")
-          print(f"- **Total Extended Checks:** {data['total_checks']}")
-          print(f"- **Passed:** {data['passed']}")
-          print(f"- **Failed:** {data['failed']}\n")
-          print("| Case / Bug ID | Scenario | Status | Detail |")
-          print("| :--- | :--- | :---: | :--- |")
-          for r in data["results"]:
-              print(f"| `{r['id']}` | {r['title']} | **{r['status']}** | {r['detail']} |")
+          python3 - << 'PYEOF' >> "$GITHUB_STEP_SUMMARY" || true
+          import json, os
+
+          if os.path.exists("../qa-artifacts/live/app_installer_verification.json"):
+              ai = json.load(open("../qa-artifacts/live/app_installer_verification.json"))
+              print("### Live App Installer Verification\n")
+              print(f"- **Initial Apps:** `{', '.join(ai.get('initial_apps', []))}`")
+              print(f"- **Post-Install Apps:** `{', '.join(ai.get('post_install_apps', []))}`")
+              print(f"- **Repo / Branch:** `{ai.get('repo_link')}@{ai.get('branch')}`")
+              print(f"- **Status:** **{ai.get('status')}** | Version `{ai.get('installed_version')}` | `{ai.get('update_status')}`\n")
+
+          if os.path.exists("../qa-artifacts/live/live_qa_results.json"):
+              data = json.load(open("../qa-artifacts/live/live_qa_results.json"))
+              print("### Live ERPNext v15 + HRMS QA Summary\n")
+              print(f"- **Total Extended Checks:** {data['total_checks']}")
+              print(f"- **Passed:** {data['passed']}")
+              print(f"- **Failed:** {data['failed']}\n")
+              print("| Case / Bug ID | Scenario | Status | Detail |")
+              print("| :--- | :--- | :---: | :--- |")
+              for r in data["results"]:
+                  print(f"| `{r['id']}` | {r['title']} | **{r['status']}** | {r['detail']} |")
+
+          if os.path.exists("../qa-artifacts/live/live_smtp_results.json"):
+              sm = json.load(open("../qa-artifacts/live/live_smtp_results.json"))
+              print("\n### Live SMTP Verification\n")
+              print(f"- **Server:** `{sm.get('smtp_server')}:{sm.get('smtp_port')}` (`use_ssl={sm.get('use_ssl')}`, `use_tls={sm.get('use_tls')}`)")
+              print(f"- **Emails Sent:** **{sm.get('sent_count')} / {sm.get('total_checked')}**\n")
+
+          if os.path.exists("../qa-artifacts/live/live_telegram_results.json"):
+              tg = json.load(open("../qa-artifacts/live/live_telegram_results.json"))
+              print("\n### Live Telegram Verification\n")
+              print(f"- **Bot:** `@{tg.get('bot_username')}` | **Callbacks Processed:** {tg.get('callbacks_processed')}")
+              print(f"- **Final Document States:** `{json.dumps(tg.get('final_document_states'))}`\n")
           PYEOF
-          fi
 
       - name: Upload Live QA Evidence Artifact
         uses: actions/upload-artifact@v4
@@ -205,10 +412,12 @@ jobs:
           path: qa-artifacts/live/
           retention-days: 30
 
-      - name: Tear Down Compose Stack
+      - name: Tear Down Compose Stack & Remove Transient Env File
         if: always()
         working-directory: ./telegram_approvals_alerts
         run: |
+          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
           if [ -f .env ]; then
-            docker compose down -v
+            $COMPOSE_CMD down -v || true
+            rm -f .env
           fi

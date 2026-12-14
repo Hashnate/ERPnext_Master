@@ -506,20 +506,18 @@ def main() -> None:
 
         settings.save(ignore_permissions=True)
 
-        # 2. Ensure Administrator has an active Telegram User Mapping in Mock Mode
+        # 2. Ensure Administrator has an active Telegram User Mapping (updated when TELEGRAM_OWNER_CHAT_ID is set)
+        owner_chat_env = os.environ.get("TELEGRAM_OWNER_CHAT_ID", "").strip()
         if not frappe.db.exists("Telegram User Mapping", {"user": "Administrator"}):
             from telegram_approvals_alerts.services.mock_telegram_client import generate_virtual_chat_id
 
-            admin_chat_id = (
-                os.environ.get("TELEGRAM_OWNER_CHAT_ID", "").strip()
-                or generate_virtual_chat_id("Administrator")
-            )
+            admin_chat_id = owner_chat_env or generate_virtual_chat_id("Administrator")
             mapping = frappe.get_doc(
                 {
                     "doctype": "Telegram User Mapping",
                     "user": "Administrator",
                     "telegram_chat_id": admin_chat_id,
-                    "telegram_username": "mock_admin_approver",
+                    "telegram_username": "mock_admin_approver" if mock_enabled else "live_admin_approver",
                     "is_active": 1,
                     "can_approve_po": 1,
                     "can_approve_leave": 1,
@@ -528,9 +526,56 @@ def main() -> None:
                 }
             )
             mapping.insert(ignore_permissions=True)
+        elif owner_chat_env and hasattr(frappe.db, "get_value"):
+            existing_admin_mapping = frappe.db.get_value(
+                "Telegram User Mapping", {"user": "Administrator"}, "name"
+            )
+            if existing_admin_mapping:
+                mapping = frappe.get_doc("Telegram User Mapping", existing_admin_mapping)
+                mapping.telegram_chat_id = owner_chat_env
+                mapping.is_active = 1
+                mapping.can_approve_po = 1
+                mapping.can_approve_leave = 1
+                mapping.can_approve_expense = 1
+                mapping.receive_daily_summary = 1
+                mapping.save(ignore_permissions=True)
 
-        # 3. Configure Mailpit as default outgoing Email Account for safe Docker email testing
-        if mock_enabled and not frappe.db.exists("Email Account", {"default_outgoing": 1}):
+        # 3. Configure Email Account (env-driven Live SMTP when provided, otherwise Mailpit in Mock Mode)
+        live_smtp_host = os.environ.get("SMTP_HOST", "").strip()
+        live_smtp_pass = os.environ.get("SMTP_PASSWORD", "").strip()
+        if live_smtp_host and live_smtp_pass:
+            live_smtp_port = int(os.environ.get("SMTP_PORT", "465").strip() or "465")
+            live_smtp_user = os.environ.get("SMTP_USER", "").strip()
+            live_sender = os.environ.get("SMTP_SENDER_EMAIL", "").strip() or live_smtp_user
+            live_use_ssl = 1 if _is_truthy(os.environ.get("SMTP_USE_SSL", "1")) else 0
+            live_use_tls = 1 if _is_truthy(os.environ.get("SMTP_USE_TLS", "0")) else 0
+
+            for existing_default in frappe.get_all("Email Account", filters={"default_outgoing": 1}, pluck="name"):
+                frappe.db.set_value("Email Account", existing_default, "default_outgoing", 0)
+
+            account_name = "Cloud Live SMTP Outgoing"
+            if frappe.db.exists("Email Account", account_name):
+                ea = frappe.get_doc("Email Account", account_name)
+            else:
+                ea = frappe.new_doc("Email Account")
+                ea.email_account_name = account_name
+            ea.email_id = live_sender
+            ea.enable_incoming = 0
+            ea.enable_outgoing = 1
+            ea.default_outgoing = 1
+            ea.always_use_account_email_id_as_sender = 1
+            ea.smtp_server = live_smtp_host
+            ea.smtp_port = live_smtp_port
+            ea.use_ssl = live_use_ssl
+            ea.use_tls = live_use_tls
+            ea.no_smtp_authentication = 0
+            ea.login_id_is_different = 1 if (live_smtp_user and live_smtp_user != live_sender) else 0
+            if ea.login_id_is_different:
+                ea.login_id = live_smtp_user
+            ea.password = live_smtp_pass
+            ea.save(ignore_permissions=True)
+            print(f"[bootstrap] Configured live SMTP Email Account '{account_name}' ({live_smtp_host}:{live_smtp_port}, ssl={live_use_ssl}, tls={live_use_tls}).")
+        elif mock_enabled and not frappe.db.exists("Email Account", {"default_outgoing": 1}):
             try:
                 frappe.get_doc(
                     {
@@ -551,7 +596,7 @@ def main() -> None:
             except Exception as mail_err:
                 print(f"[bootstrap] Skipping Mailpit Email Account setup: {mail_err}", file=sys.stderr)
 
-        # Commit core Telegram & Mailpit settings before optional demo master data
+        # Commit core Telegram & Email settings before optional demo master data
         frappe.db.commit()
 
         # 4. Seed minimal ERPNext Company & Master Data if no Company exists yet,
