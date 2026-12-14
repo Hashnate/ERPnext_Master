@@ -32,6 +32,11 @@ for app in frappe erpnext hrms app_installer telegram_approvals_alerts; do
     fi
 done
 
+is_site_app_installed() {
+    local target_app="$1"
+    bench --site "${SITE_NAME}" list-apps | awk '{print $1}' | grep -qxF "${target_app}"
+}
+
 if [ ! -f "${BENCH_DIR}/sites/${SITE_NAME}/site_config.json" ]; then
     echo "[1/4] Creating new ERPNext site '${SITE_NAME}' with available bench apps..."
     INSTALL_ARGS=(--install-app erpnext --install-app hrms)
@@ -51,7 +56,7 @@ if [ ! -f "${BENCH_DIR}/sites/${SITE_NAME}/site_config.json" ]; then
 else
     echo "[1/4] Existing site '${SITE_NAME}' detected; verifying app installation..."
     for app in hrms app_installer telegram_approvals_alerts; do
-        if [ -d "${BENCH_DIR}/apps/${app}" ] && ! bench --site "${SITE_NAME}" list-apps | grep -qx "${app}"; then
+        if [ -d "${BENCH_DIR}/apps/${app}" ] && ! is_site_app_installed "${app}"; then
             bench --site "${SITE_NAME}" install-app "${app}"
         fi
     done
@@ -63,7 +68,7 @@ bench --site "${SITE_NAME}" migrate
 echo "[3/4] Enabling Frappe scheduler..."
 bench --site "${SITE_NAME}" enable-scheduler
 
-if bench --site "${SITE_NAME}" list-apps | grep -qx "telegram_approvals_alerts"; then
+if is_site_app_installed "telegram_approvals_alerts"; then
     echo "[4/4] Configuring Telegram Settings & seeding tester environment..."
     SITE_NAME="${SITE_NAME}" /home/frappe/frappe-bench/env/bin/python /usr/local/bin/bootstrap_tester_data.py
 else

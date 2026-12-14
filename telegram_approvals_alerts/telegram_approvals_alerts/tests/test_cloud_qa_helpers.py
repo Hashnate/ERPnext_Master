@@ -186,3 +186,40 @@ def test_start_sh_falls_back_to_frappe_app_before_plugin_install():
     assert "import telegram_approvals_alerts.wsgi" in start_sh
     assert 'WSGI_APP="telegram_approvals_alerts.wsgi:application"' in start_sh
     assert '"$WSGI_APP"' in start_sh
+
+
+def test_setup_site_sh_matches_first_column_of_list_apps():
+    setup_sh = (DOCKER_DIR / "setup-site.sh").read_text(encoding="utf-8")
+    assert "is_site_app_installed()" in setup_sh
+    assert "awk '{print $1}'" in setup_sh
+    assert 'list-apps | grep -qx' not in setup_sh
+
+
+def test_verify_app_installer_live_wait_polls_mariadb_until_installed(tmp_path, monkeypatch):
+    mod = _load_docker_module("verify_app_installer_live")
+    out_log = tmp_path / "install.log"
+    states = iter(
+        [
+            {"name": "Telegram Approvals Alerts", "status": "Installing", "log": "Step 1..."},
+            {"name": "Telegram Approvals Alerts", "status": "Installed", "installed_version": "0.0.1", "log": "Done!"},
+        ]
+    )
+    monkeypatch.setattr(mod, "_query_app_installer_row", lambda *a, **kw: next(states))
+    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+
+    row = mod.wait_for_app_installer_job(str(tmp_path), "frontend", "Telegram Approvals Alerts", 30, str(out_log))
+    assert row["status"] == "Installed"
+    assert out_log.read_text(encoding="utf-8") == "Done!"
+
+
+def test_live_qa_workflow_restarts_containers_and_runs_desk_ui_test():
+    if not WORKFLOW_PATH.exists():
+        pytest.skip("Repo-root .github/workflows is not present in isolated plugin test container")
+    content = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "verify_app_installer_ui.py --phase install" in content
+    assert "verify_app_installer_live.py --phase wait" in content
+    assert "restart backend queue-short queue-long scheduler websocket" in content
+    assert "import telegram_approvals_alerts as t" in content
+    assert "verify_app_installer_live.py --phase verify" in content
+    assert "verify_app_installer_ui.py --phase verify" in content
+

@@ -192,20 +192,54 @@ jobs:
           $COMPOSE_CMD cp docker/. backend:/tmp/qa_docker
 
           if [ "${{ steps.mode.outputs.app_installer_e2e }}" = "true" ]; then
+            mkdir -p ../qa-artifacts/live/screenshots
             echo "=== Recording initial apps before App Installer installation ==="
             $COMPOSE_CMD exec -T backend bench --site frontend list-apps | tee ../qa-artifacts/live/installed_apps_before_plugin.txt
 
-            echo "=== Installing telegram_approvals_alerts via App Installer ==="
+            echo "=== Installing Playwright for Real App Installer Desk UI Verification ==="
+            python3 -m pip install --quiet playwright
+            if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1; then
+              python3 -m playwright install chromium
+            fi
+
+            echo "=== Step 1: Triggering Real App Installer Desk UI Installation (Add New App -> Add & Install) ==="
+            ERPNEXT_URL="http://127.0.0.1:8080" \
+              ADMIN_PASSWORD="ci_test_admin_password" \
+              UI_SCREENSHOT_DIR="../qa-artifacts/live/screenshots" \
+              python3 -u docker/verify_app_installer_ui.py --phase install \
+              2>&1 | tee ../qa-artifacts/live/verify_app_installer_ui_install.log
+
+            echo "=== Step 2: Waiting for App Installer Background Job (_run_install_job) via MariaDB ==="
+            $COMPOSE_CMD exec -T -e PYTHONUNBUFFERED=1 -e SITE_NAME=frontend backend \
+              /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_app_installer_live.py --phase wait \
+              2>&1 | tee ../qa-artifacts/live/verify_app_installer_wait.log
+
+            echo "=== Step 3: Restarting Multi-Container Workers & Web Backend so Python Loads Newly Installed Package ==="
+            $COMPOSE_CMD restart backend queue-short queue-long scheduler websocket
+            wait_for_ping
+
+            echo "=== Step 4: Verifying telegram_approvals_alerts Python Package Import Across All Frappe Containers ==="
+            for svc in backend queue-short queue-long scheduler; do
+              echo "Checking Python import in ${svc}..."
+              $COMPOSE_CMD exec -T "$svc" /home/frappe/frappe-bench/env/bin/python -c \
+                "import telegram_approvals_alerts as t; print('${svc}:', t.__version__, t.__file__)" \
+                | tee -a ../qa-artifacts/live/container_python_imports.log
+            done
+
+            echo "=== Step 5: Verifying Post-Restart App Installer API, DocTypes & Workspace ==="
             $COMPOSE_CMD exec -T -e PYTHONUNBUFFERED=1 -e ADMIN_PASSWORD=ci_test_admin_password -e SITE_NAME=frontend backend \
-              /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_app_installer_live.py \
+              /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_app_installer_live.py --phase verify \
               2>&1 | tee ../qa-artifacts/live/verify_app_installer_live.log
 
             $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/app_installer_verification.json ../qa-artifacts/live/app_installer_verification.json || true
             $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/app_installer_install_log.txt ../qa-artifacts/live/app_installer_install_log.txt || true
 
-            echo "=== Restarting workers & web backend after App Installer install ==="
-            $COMPOSE_CMD restart backend queue-short queue-long scheduler websocket
-            wait_for_ping
+            echo "=== Step 6: Verifying Installed Record & Telegram Workspace in Real Desk UI ==="
+            ERPNEXT_URL="http://127.0.0.1:8080" \
+              ADMIN_PASSWORD="ci_test_admin_password" \
+              UI_SCREENSHOT_DIR="../qa-artifacts/live/screenshots" \
+              python3 -u docker/verify_app_installer_ui.py --phase verify \
+              2>&1 | tee ../qa-artifacts/live/verify_app_installer_ui_verify.log
 
             echo "=== Running bootstrap_tester_data after App Installer install ==="
             $COMPOSE_CMD exec -T -e SITE_NAME=frontend -e SEED_DEMO_DATA=1 -e MOCK_TELEGRAM_MODE=1 -e TELEGRAM_MOCK_MODE=1 backend \
@@ -238,7 +272,14 @@ jobs:
           $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_session.log ../qa-artifacts/live/mock_telegram_session.log || true
           $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/mock_telegram_logs/mock_telegram_messages.jsonl ../qa-artifacts/live/mock_telegram_messages.jsonl || true
 
-          if command -v google-chrome >/dev/null 2>&1; then
+          if [ "${{ steps.mode.outputs.app_installer_e2e }}" = "true" ]; then
+            ERPNEXT_URL="http://127.0.0.1:8080" \
+              MAILPIT_UI_URL="http://127.0.0.1:8025" \
+              ADMIN_PASSWORD="ci_test_admin_password" \
+              UI_SCREENSHOT_DIR="../qa-artifacts/live/screenshots" \
+              python3 -u docker/verify_app_installer_ui.py --phase post_qa \
+              2>&1 | tee ../qa-artifacts/live/verify_app_installer_ui_post_qa.log || true
+          elif command -v google-chrome >/dev/null 2>&1; then
             google-chrome --headless --no-sandbox --disable-gpu --window-size=1280,800 \
               --screenshot=../qa-artifacts/live/01_erpnext_login.png http://127.0.0.1:8080/login || true
             google-chrome --headless --no-sandbox --disable-gpu --window-size=1280,800 \
