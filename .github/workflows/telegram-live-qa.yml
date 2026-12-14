@@ -204,7 +204,7 @@ jobs:
 
             echo "=== Marking initial ERPNext Setup Wizard complete before Desk UI test ==="
             $COMPOSE_CMD exec -T backend /home/frappe/frappe-bench/env/bin/python -c \
-              "import os, frappe; os.chdir('/home/frappe/frappe-bench/sites'); frappe.init(site='frontend', sites_path='/home/frappe/frappe-bench/sites'); frappe.connect(); frappe.db.set_single_value('System Settings', 'setup_complete', 1); frappe.db.set_default('desktop:home_page', 'desktop'); frappe.db.commit(); frappe.clear_cache(); frappe.destroy()"
+              "import os, frappe; os.chdir('/home/frappe/frappe-bench/sites'); frappe.init(site='frontend', sites_path='/home/frappe/frappe-bench/sites'); frappe.connect(); frappe.db.set_default('setup_complete', 1); frappe.db.set_default('desktop:home_page', 'desktop'); frappe.get_meta('System Settings').has_field('setup_complete') and frappe.db.set_single_value('System Settings', 'setup_complete', 1); frappe.get_meta('Installed Application').has_field('is_setup_complete') and frappe.db.sql('UPDATE \x60tabInstalled Application\x60 SET is_setup_complete=1'); frappe.db.commit(); frappe.clear_cache(); frappe.destroy()"
 
             echo "=== Step 1: Triggering Real App Installer Desk UI Installation (Add New App -> Add & Install) ==="
             ERPNEXT_URL="http://127.0.0.1:8080" \
