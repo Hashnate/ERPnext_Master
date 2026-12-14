@@ -223,3 +223,13 @@ def test_live_qa_workflow_restarts_containers_and_runs_desk_ui_test():
     assert "verify_app_installer_live.py --phase verify" in content
     assert "verify_app_installer_ui.py --phase verify" in content
 
+
+def test_verify_app_installer_ui_install_waits_for_add_new_app_not_list_row():
+    ui_script = (DOCKER_DIR / "verify_app_installer_ui.py").read_text(encoding="utf-8")
+    install_section = ui_script.split("def run_install_phase", 1)[1].split("def run_verify_phase", 1)[0]
+    assert ".list-row-container" not in install_section
+    assert "to_be_visible" in install_section
+    assert "to_be_enabled" in install_section
+    assert 'to_contain_text("Add New App"' in install_section
+    assert "Add & Install" in install_section
+

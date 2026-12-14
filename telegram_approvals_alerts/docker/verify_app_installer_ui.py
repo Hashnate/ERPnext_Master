@@ -53,36 +53,46 @@ def _shot(page, out_dir: str, filename: str) -> str:
 
 
 def run_install_phase(page, base_url: str, admin_password: str, repo_link: str, app_name: str, branch: str, grant_roles: str, out_dir: str) -> None:
+    from playwright.sync_api import expect
+
     _login_desk(page, base_url, admin_password)
     page.goto(f"{base_url}/app/app-installer", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector('button:has-text("Add New App")', timeout=45000)
+
+    add_new_btn = page.locator('button:has-text("Add New App")').first
+    expect(add_new_btn).to_be_visible(timeout=45000)
+    expect(add_new_btn).to_be_enabled(timeout=20000)
     page.wait_for_load_state("networkidle", timeout=30000)
 
     sync_btn = page.locator('button:has-text("Sync Installed Apps")')
     if sync_btn.count() > 0:
+        expect(sync_btn.first).to_be_enabled(timeout=15000)
         with page.expect_response(
             lambda r: "sync_installed_apps" in r.url and r.request.method == "POST",
             timeout=45000,
         ) as sync_resp_info:
             sync_btn.first.click()
         assert sync_resp_info.value.status == 200, f"Sync Installed Apps failed: {sync_resp_info.value.status}"
-        page.locator(".list-row-container").first.wait_for(state="visible", timeout=15000)
+        page.wait_for_load_state("networkidle", timeout=30000)
 
+    expect(add_new_btn).to_be_visible(timeout=20000)
+    expect(add_new_btn).to_be_enabled(timeout=20000)
     _shot(page, out_dir, "01_app_installer_list_before.png")
 
-    page.locator('button:has-text("Add New App")').first.click()
+    add_new_btn.click()
     modal = page.locator("div.modal.show").last
-    modal.wait_for(state="visible", timeout=20000)
+    expect(modal).to_be_visible(timeout=20000)
+    expect(modal.locator(".modal-title")).to_contain_text("Add New App", timeout=10000)
 
     repo_input = modal.locator('[data-fieldname="repo_link"] input')
+    expect(repo_input).to_be_visible(timeout=10000)
     repo_input.fill(repo_link)
     repo_input.press("Tab")
-    page.wait_for_timeout(500)
 
     app_input = modal.locator('[data-fieldname="app_name"] input')
+    expect(app_input).not_to_have_value("", timeout=10000)
     app_input.fill(app_name)
     app_input.press("Tab")
-    assert app_input.input_value() == app_name, f"Expected app_name '{app_name}', got '{app_input.input_value()}'"
+    expect(app_input).to_have_value(app_name, timeout=10000)
 
     branch_input = modal.locator('[data-fieldname="branch"] input')
     branch_input.fill(branch)
@@ -96,11 +106,13 @@ def run_install_phase(page, base_url: str, admin_password: str, repo_link: str, 
 
     _shot(page, out_dir, "02_add_new_app_modal.png")
 
+    add_install_btn = modal.locator('button.btn-primary:has-text("Add & Install")')
+    expect(add_install_btn).to_be_enabled(timeout=10000)
     with page.expect_response(
         lambda r: "add_new_app" in r.url and r.request.method == "POST",
         timeout=45000,
     ) as add_resp_info:
-        modal.locator('button.btn-primary:has-text("Add & Install")').click()
+        add_install_btn.click()
 
     add_resp = add_resp_info.value
     assert add_resp.status == 200, f"add_new_app HTTP {add_resp.status}: {add_resp.text()}"
@@ -108,22 +120,27 @@ def run_install_phase(page, base_url: str, admin_password: str, repo_link: str, 
     assert payload.get("status") in ("Installing", "Installed"), f"Unexpected add_new_app payload: {payload}"
     print(f"[ui-qa] Desk UI add_new_app queued: {json.dumps(payload)}")
 
-    page.wait_for_timeout(2000)
+    expect(modal).to_be_hidden(timeout=20000)
+    page.wait_for_load_state("networkidle", timeout=30000)
     _shot(page, out_dir, "03_app_installer_queued.png")
 
 
 def run_verify_phase(page, base_url: str, admin_password: str, app_name: str, out_dir: str) -> None:
+    from playwright.sync_api import expect
+
     _login_desk(page, base_url, admin_password)
     encoded_name = urllib.parse.quote(app_name, safe="")
     page.goto(f"{base_url}/app/app-installer/{encoded_name}", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector('button:has-text("Check Update")', timeout=45000)
+    check_btn = page.locator('button:has-text("Check Update")').first
+    expect(check_btn).to_be_visible(timeout=45000)
+    expect(check_btn).to_be_enabled(timeout=20000)
     page.wait_for_load_state("networkidle", timeout=30000)
 
     with page.expect_response(
         lambda r: "check_updates" in r.url and r.request.method == "POST",
         timeout=45000,
     ) as chk_resp_info:
-        page.locator('button:has-text("Check Update")').first.click()
+        check_btn.click()
 
     chk_resp = chk_resp_info.value
     assert chk_resp.status == 200, f"check_updates HTTP {chk_resp.status}: {chk_resp.text()}"
@@ -131,20 +148,19 @@ def run_verify_phase(page, base_url: str, admin_password: str, app_name: str, ou
     assert chk_msg.get("update_status") == "Up to Date", f"Unexpected Check Update response: {chk_msg}"
     print(f"[ui-qa] Desk UI Check Update verified: {json.dumps(chk_msg)}")
 
-    page.wait_for_timeout(1500)
-    body_text = page.inner_text("body")
-    assert "Installed" in body_text, "Installed status not visible on App Installer record"
-    assert "0.0.1" in body_text, "Installed version 0.0.1 not visible on App Installer record"
+    page.wait_for_load_state("networkidle", timeout=30000)
+    expect(page.locator("body")).to_contain_text("Installed", timeout=20000)
+    expect(page.locator("body")).to_contain_text("0.0.1", timeout=20000)
     _shot(page, out_dir, "04_app_installer_installed_record.png")
 
     page.goto(f"{base_url}/app/app-installer", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector('button:has-text("Add New App")', timeout=45000)
-    page.wait_for_load_state("networkidle", timeout=30000)
-    assert app_name in page.inner_text("body"), f"'{app_name}' not visible in App Installer List View"
+    add_new_btn = page.locator('button:has-text("Add New App")').first
+    expect(add_new_btn).to_be_visible(timeout=45000)
+    expect(page.locator(".list-row-container, .list-row").filter(has_text=app_name).first).to_be_visible(timeout=20000)
     _shot(page, out_dir, "05_app_installer_list_after.png")
 
     page.goto(f"{base_url}/app/telegram-approvals-alerts", wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_selector('text="Telegram Settings"', timeout=45000)
+    expect(page.locator('text="Telegram Settings"').first).to_be_visible(timeout=45000)
     page.wait_for_load_state("networkidle", timeout=30000)
     ws_text = page.inner_text("body")
     for expected in ("Telegram Settings", "Telegram User Mapping", "Telegram Log"):
