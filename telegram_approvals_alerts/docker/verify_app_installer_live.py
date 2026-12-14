@@ -179,7 +179,10 @@ def verify_post_restart(
     with open(out_log, "w", encoding="utf-8") as lf:
         lf.write(ai_log)
 
+    initial_apps_raw = os.environ.get("INITIAL_APPS", "").strip()
+    initial_apps = [a.strip() for a in initial_apps_raw.split(",") if a.strip()] if initial_apps_raw else []
     summary = {
+        "initial_apps": initial_apps,
         "post_install_apps": installed_apps,
         "app_installer_doc": doc_name,
         "repo_link": plugin_repo,
