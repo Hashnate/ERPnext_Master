@@ -66,7 +66,7 @@ def run_install_phase(page, base_url: str, admin_password: str, repo_link: str, 
         ) as sync_resp_info:
             sync_btn.first.click()
         assert sync_resp_info.value.status == 200, f"Sync Installed Apps failed: {sync_resp_info.value.status}"
-        page.wait_for_timeout(1500)
+        page.locator(".list-row-container").first.wait_for(state="visible", timeout=15000)
 
     _shot(page, out_dir, "01_app_installer_list_before.png")
 
@@ -90,7 +90,7 @@ def run_install_phase(page, base_url: str, admin_password: str, repo_link: str, 
     roles_input = modal.locator('[data-fieldname="grant_roles"] textarea, [data-fieldname="grant_roles"] input').first
     roles_input.fill(grant_roles)
 
-    install_chk = modal.locator('[data-fieldname="install_now"] input[type="checkbox"]')
+    install_chk = modal.locator('input.input-with-feedback[data-fieldname="install_now"]')
     if not install_chk.is_checked():
         install_chk.check()
 
