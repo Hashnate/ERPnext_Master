@@ -175,3 +175,11 @@ def test_telegram_live_qa_workflow_keeps_mock_default_and_gates_live_runs():
     assert "inputs.run_live_smtp == true" in live_smtp_step["if"]
     assert "workflow_dispatch" in live_tg_step["if"]
     assert "inputs.run_live_telegram == true" in live_tg_step["if"]
+
+
+def test_start_sh_falls_back_to_frappe_app_before_plugin_install():
+    start_sh = (DOCKER_DIR / "start.sh").read_text(encoding="utf-8")
+    assert 'WSGI_APP="frappe.app:application"' in start_sh
+    assert "import telegram_approvals_alerts.wsgi" in start_sh
+    assert 'WSGI_APP="telegram_approvals_alerts.wsgi:application"' in start_sh
+    assert '"$WSGI_APP"' in start_sh
