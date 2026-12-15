@@ -183,6 +183,16 @@ def run_post_qa_phase(page, base_url: str, mailpit_url: str, admin_password: str
     page.wait_for_load_state("networkidle", timeout=30000)
     _shot(page, out_dir, "08_telegram_log.png")
 
+    page.goto(f"{base_url}/app/telegram-user-mapping", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector(".list-row-container, .frappe-list", timeout=45000)
+    page.wait_for_load_state("networkidle", timeout=30000)
+    _shot(page, out_dir, "10_telegram_user_mapping.png")
+
+    page.goto(f"{base_url}/app/installed-applications", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_selector('[data-fieldname="installed_applications"], .form-page', timeout=45000)
+    page.wait_for_load_state("networkidle", timeout=30000)
+    _shot(page, out_dir, "11_installed_applications.png")
+
     page.goto(mailpit_url, wait_until="domcontentloaded", timeout=45000)
     page.wait_for_load_state("networkidle", timeout=30000)
     _shot(page, out_dir, "09_mailpit_inbox.png")

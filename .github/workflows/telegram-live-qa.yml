@@ -91,10 +91,18 @@ jobs:
           fi
           echo "app_installer_e2e=${APP_INST_E2E}" >> "$GITHUB_OUTPUT"
           if [ "$APP_INST_E2E" = "true" ]; then
+            APP_INST_COMMIT="$(git ls-remote https://github.com/AJFRISNA1219/App-installer.git refs/heads/risna | awk '{print $1}')"
+            if [ -z "$APP_INST_COMMIT" ]; then
+              echo "::error::Failed to resolve AJFRISNA1219/App-installer risna branch commit."
+              exit 1
+            fi
+            echo "Resolved App-installer risna commit: ${APP_INST_COMMIT}"
+            echo "app_installer_commit=${APP_INST_COMMIT}" >> "$GITHUB_OUTPUT"
             echo "preinstall_telegram=0" >> "$GITHUB_OUTPUT"
             echo "install_app_installer=1" >> "$GITHUB_OUTPUT"
             echo "compose_files=-f docker-compose.yml -f docker-compose.app-installer-qa.yml" >> "$GITHUB_OUTPUT"
           else
+            echo "app_installer_commit=" >> "$GITHUB_OUTPUT"
             echo "preinstall_telegram=1" >> "$GITHUB_OUTPUT"
             echo "install_app_installer=0" >> "$GITHUB_OUTPUT"
             echo "compose_files=-f docker-compose.yml" >> "$GITHUB_OUTPUT"
@@ -108,26 +116,35 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build ERPNext v15 + HRMS v15 Image
+      - name: Build ERPNext v15 + HRMS v15 Image (Fresh No-Cache Build)
         uses: docker/build-push-action@v6
         with:
           context: ./telegram_approvals_alerts
           file: ./telegram_approvals_alerts/Dockerfile
           load: true
+          no-cache: true
           tags: ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
           build-args: |
             PREINSTALL_TELEGRAM_APP=${{ steps.mode.outputs.preinstall_telegram }}
             INSTALL_APP_INSTALLER=${{ steps.mode.outputs.install_app_installer }}
             APP_INSTALLER_REPO=https://github.com/AJFRISNA1219/App-installer.git
             APP_INSTALLER_BRANCH=risna
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            APP_INSTALLER_COMMIT=${{ steps.mode.outputs.app_installer_commit }}
 
       - name: Start Compose Stack, Install via App Installer & Run Mock QA
         working-directory: ./telegram_approvals_alerts
         run: |
           set -euo pipefail
           mkdir -p ../qa-artifacts/live
+          if [ "${{ steps.mode.outputs.app_installer_e2e }}" = "true" ]; then
+            IMAGE_AI_COMMIT="$(docker run --rm --entrypoint git "${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" -C /home/frappe/frappe-bench/apps/app_installer rev-parse HEAD)"
+            docker run --rm --entrypoint git "${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" -C /home/frappe/frappe-bench/apps/app_installer log -1 --oneline | tee ../qa-artifacts/live/app_installer_commit_in_image.txt
+            echo "Verified app_installer commit in built image: ${IMAGE_AI_COMMIT}"
+            case "$IMAGE_AI_COMMIT" in
+              c2231f9*) ;;
+              *) echo "::error::Expected App-installer commit c2231f9*, got ${IMAGE_AI_COMMIT}"; exit 1 ;;
+            esac
+          fi
           cat << 'EOF' > .env
           ERPNEXT_TELEGRAM_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
           SITE_NAME=frontend

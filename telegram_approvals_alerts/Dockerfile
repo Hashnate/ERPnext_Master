@@ -37,11 +37,18 @@ ARG PREINSTALL_TELEGRAM_APP=1
 ARG INSTALL_APP_INSTALLER=0
 ARG APP_INSTALLER_REPO=https://github.com/AJFRISNA1219/App-installer.git
 ARG APP_INSTALLER_BRANCH=risna
+ARG APP_INSTALLER_COMMIT=
 
 # Optional App Installer installation for live App Installer QA
 RUN if [ "$INSTALL_APP_INSTALLER" = "1" ]; then \
       cd /home/frappe/frappe-bench && \
       bench get-app --branch "$APP_INSTALLER_BRANCH" --skip-assets "$APP_INSTALLER_REPO" && \
+      ACTUAL_COMMIT="$(git -C /home/frappe/frappe-bench/apps/app_installer rev-parse HEAD)" && \
+      echo "Installed app_installer commit: $ACTUAL_COMMIT" && \
+      if [ -n "$APP_INSTALLER_COMMIT" ] && [ "$ACTUAL_COMMIT" != "$APP_INSTALLER_COMMIT" ]; then \
+        echo "ERROR: Expected app_installer commit $APP_INSTALLER_COMMIT, got $ACTUAL_COMMIT" >&2; \
+        exit 1; \
+      fi && \
       /home/frappe/frappe-bench/env/bin/pip install --no-cache-dir -e /home/frappe/frappe-bench/apps/app_installer; \
     fi
 

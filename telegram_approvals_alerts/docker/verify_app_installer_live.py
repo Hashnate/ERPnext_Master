@@ -151,6 +151,23 @@ def verify_post_restart(
         assert frappe.db.exists("Workspace", "Telegram Approvals Alerts"), (
             "Telegram Approvals Alerts Workspace missing after install"
         )
+        installed_app_rows = []
+        if frappe.db.exists("DocType", "Installed Application"):
+            installed_app_rows = frappe.get_all(
+                "Installed Application",
+                fields=["app_name", "app_version", "git_branch"],
+                order_by="idx asc",
+            )
+            assert any(r.get("app_name") == "telegram_approvals_alerts" for r in installed_app_rows), (
+                f"telegram_approvals_alerts missing from Installed Applications table: {installed_app_rows}"
+            )
+        doctype_details = {
+            dt: {
+                "module": frappe.db.get_value("DocType", dt, "module"),
+                "issingle": frappe.db.get_value("DocType", dt, "issingle"),
+            }
+            for dt in ("Telegram Settings", "Telegram User Mapping", "Telegram Log")
+        }
         ai_doc = frappe.get_doc("App Installer", doc_name)
         ai_status = ai_doc.status
         ai_log = ai_doc.log or ""
@@ -184,6 +201,8 @@ def verify_post_restart(
     summary = {
         "initial_apps": initial_apps,
         "post_install_apps": installed_apps,
+        "installed_applications_table": installed_app_rows,
+        "doctype_details": doctype_details,
         "app_installer_doc": doc_name,
         "repo_link": plugin_repo,
         "branch": plugin_branch,
