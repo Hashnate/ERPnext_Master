@@ -140,10 +140,11 @@ jobs:
             IMAGE_AI_COMMIT="$(docker run --rm --entrypoint git "${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" -C /home/frappe/frappe-bench/apps/app_installer rev-parse HEAD)"
             docker run --rm --entrypoint git "${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}" -C /home/frappe/frappe-bench/apps/app_installer log -1 --oneline | tee ../qa-artifacts/live/app_installer_commit_in_image.txt
             echo "Verified app_installer commit in built image: ${IMAGE_AI_COMMIT}"
-            case "$IMAGE_AI_COMMIT" in
-              c2231f9*) ;;
-              *) echo "::error::Expected App-installer commit c2231f9*, got ${IMAGE_AI_COMMIT}"; exit 1 ;;
-            esac
+            EXPECTED_AI_COMMIT="${{ steps.mode.outputs.app_installer_commit }}"
+            if [ "$IMAGE_AI_COMMIT" != "e97dd918450754bf36227ddcb7784b2442e1d790" ] || [ "$IMAGE_AI_COMMIT" != "$EXPECTED_AI_COMMIT" ]; then
+              echo "::error::Expected App-installer commit e97dd918450754bf36227ddcb7784b2442e1d790 (resolved: ${EXPECTED_AI_COMMIT}), got ${IMAGE_AI_COMMIT}"
+              exit 1
+            fi
           fi
           cat << 'EOF' > .env
           ERPNEXT_TELEGRAM_IMAGE=${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
