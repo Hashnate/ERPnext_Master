@@ -370,11 +370,11 @@ jobs:
             if: (github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-telegram-qa]'))
             working-directory: ./telegram_approvals_alerts
             env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
-          TELEGRAM_ACCOUNTS_CHAT_ID: ${{ secrets.TELEGRAM_ACCOUNTS_CHAT_ID }}
-          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
-          run: |
+              TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+              TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
+              TELEGRAM_ACCOUNTS_CHAT_ID: ${{ secrets.TELEGRAM_ACCOUNTS_CHAT_ID }}
+              TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+            run: |
           set -euo pipefail
           if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_OWNER_CHAT_ID}" ]; then
             echo "::error::TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID GitHub Secrets must be configured."
