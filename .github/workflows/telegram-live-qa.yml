@@ -365,8 +365,9 @@ jobs:
 
           $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_smtp_results.json ../qa-artifacts/live/live_smtp_results.json || true
 
-      - name: Run Optional Live Telegram Bot API + Callback Bridge (Manual Trigger Only)
-       if: (github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-telegram-qa]'))
+    
+                 - name: Run Optional Live Telegram Bot API + Callback Bridge
+        if: (github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-telegram-qa]'))
         working-directory: ./telegram_approvals_alerts
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
