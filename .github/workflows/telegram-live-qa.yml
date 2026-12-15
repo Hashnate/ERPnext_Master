@@ -366,20 +366,23 @@ jobs:
           $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_smtp_results.json ../qa-artifacts/live/live_smtp_results.json || true
 
     
-            - name: Run Optional Live Telegram Bot API + Callback Bridge
-            if: (github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-telegram-qa]'))
-            working-directory: ./telegram_approvals_alerts
-            env:
-              TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-              TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
-              TELEGRAM_ACCOUNTS_CHAT_ID: ${{ secrets.TELEGRAM_ACCOUNTS_CHAT_ID }}
-              TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
-            run: |
+           
+      - name: Run Optional Live Telegram Bot API + Callback Bridge
+        if: (github.event_name == 'workflow_dispatch' && inputs.run_live_telegram == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-telegram-qa]'))
+        working-directory: ./telegram_approvals_alerts
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_CHAT_ID: ${{ secrets.TELEGRAM_OWNER_CHAT_ID }}
+          TELEGRAM_ACCOUNTS_CHAT_ID: ${{ secrets.TELEGRAM_ACCOUNTS_CHAT_ID }}
+          TELEGRAM_WEBHOOK_SECRET: ${{ secrets.TELEGRAM_WEBHOOK_SECRET }}
+        run: |
           set -euo pipefail
+
           if [ -z "${TELEGRAM_BOT_TOKEN}" ] || [ -z "${TELEGRAM_OWNER_CHAT_ID}" ]; then
             echo "::error::TELEGRAM_BOT_TOKEN and TELEGRAM_OWNER_CHAT_ID GitHub Secrets must be configured."
             exit 1
           fi
+
           ACCOUNTS_CHAT="${TELEGRAM_ACCOUNTS_CHAT_ID:-$TELEGRAM_OWNER_CHAT_ID}"
           WEBHOOK_SEC="${TELEGRAM_WEBHOOK_SECRET:-cloud_qa_webhook_secret}"
 
@@ -403,17 +406,29 @@ jobs:
 
           export TELEGRAM_ACCOUNTS_CHAT_ID="${ACCOUNTS_CHAT}"
           export TELEGRAM_WEBHOOK_SECRET="${WEBHOOK_SEC}"
+
           COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
           $COMPOSE_CMD up -d --no-deps --force-recreate backend queue-short queue-long scheduler
 
+          echo "Waiting for ERPNext frontend..."
+          HEALTHY=0
           for i in $(seq 1 36); do
             if curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null; then
+              HEALTHY=1
               break
             fi
             sleep 5
           done
 
+          if [ "$HEALTHY" != "1" ]; then
+            echo "::error::ERPNext frontend did not become healthy."
+            exit 1
+          fi
+
+          $COMPOSE_CMD exec -T backend mkdir -p /tmp/qa_docker
           $COMPOSE_CMD cp docker/. backend:/tmp/qa_docker
+
+          echo "Preparing real Telegram test data..."
           $COMPOSE_CMD exec -T \
             -e SITE_NAME=frontend \
             -e SEED_DEMO_DATA=0 \
@@ -425,6 +440,7 @@ jobs:
             -e TELEGRAM_ACCOUNTS_CHAT_ID="$ACCOUNTS_CHAT" \
             backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py
 
+          echo "Running Live Telegram Bot API + Callback Bridge..."
           $COMPOSE_CMD exec -T \
             -e PYTHONUNBUFFERED=1 \
             -e RUN_LIVE_TELEGRAM=1 \
@@ -439,31 +455,7 @@ jobs:
             2>&1 | tee ../qa-artifacts/live/verify_live_telegram.log
 
           $COMPOSE_CMD cp backend:/home/frappe/frappe-bench/sites/live_telegram_results.json ../qa-artifacts/live/live_telegram_results.json || true
-          export TELEGRAM_ACCOUNTS_CHAT_ID="${ACCOUNTS_CHAT}"
-          export TELEGRAM_WEBHOOK_SECRET="${WEBHOOK_SEC}"
-          COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
-          $COMPOSE_CMD up -d --no-deps --force-recreate backend queue-short queue-long scheduler
 
-          for i in $(seq 1 36); do
-            if curl -sf http://127.0.0.1:8080/api/method/ping >/dev/null; then
-              break
-            fi
-            sleep 5
-          done
-
-          $COMPOSE_CMD cp docker/. backend:/tmp/qa_docker
-          $COMPOSE_CMD exec -T \
-            -e SITE_NAME=frontend \
-            -e SEED_DEMO_DATA=0 \
-            -e MOCK_TELEGRAM_MODE=0 \
-            -e TELEGRAM_MOCK_MODE=0 \
-            -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
-            -e TELEGRAM_WEBHOOK_SECRET="$WEBHOOK_SEC" \
-            -e TELEGRAM_OWNER_CHAT_ID="$TELEGRAM_OWNER_CHAT_ID" \
-            -e TELEGRAM_ACCOUNTS_CHAT_ID="$ACCOUNTS_CHAT" \
-            backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py
-
-          
 
       - name: Collect Container Logs & Publish Step Summary
         if: always()
