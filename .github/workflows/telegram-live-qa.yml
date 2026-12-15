@@ -18,11 +18,15 @@ on:
         type: boolean
         default: false
       run_live_telegram:
-        description: 'Run live Telegram Bot API + getUpdates callback bridge (manual only)'
+        description: 'Run live Telegram Bot API outbound verification (manual only)'
+        type: boolean
+        default: false
+      telegram_wait_for_callbacks:
+        description: 'Wait for manual Telegram button taps via getUpdates when run_live_telegram=true (optional)'
         type: boolean
         default: false
       telegram_bridge_timeout:
-        description: 'Seconds to wait for real Telegram button taps when run_live_telegram=true'
+        description: 'Seconds to wait for real Telegram button taps when telegram_wait_for_callbacks=true'
         type: string
         default: '180'
 
@@ -337,11 +341,23 @@ jobs:
             -e SMTP_PASSWORD="$SMTP_PASSWORD" \
             backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/bootstrap_tester_data.py
 
+          echo "=== Checking DNS & SSL/TLS Connectivity to mail.hashnate.com:465 ==="
+          python3 - << 'PYEOF'
+          import socket, ssl
+          ip = socket.getaddrinfo("mail.hashnate.com", 465, type=socket.SOCK_STREAM)[0][4][0]
+          print(f"Resolved mail.hashnate.com -> {ip}")
+          ctx = ssl.create_default_context()
+          with socket.create_connection(("mail.hashnate.com", 465), timeout=15) as sock:
+              with ctx.wrap_socket(sock, server_hostname="mail.hashnate.com") as ssock:
+                  print(f"SSL/TLS handshake OK: {ssock.version()} {ssock.cipher()}")
+          PYEOF
+
           echo "=== Verifying Live SMTP Delivery ==="
           $COMPOSE_CMD exec -T \
             -e PYTHONUNBUFFERED=1 \
             -e RUN_LIVE_SMTP=1 \
             -e SITE_NAME=frontend \
+            -e SMTP_HOST=mail.hashnate.com \
             -e SMTP_USER=risna@hashnate.com \
             -e SMTP_TEST_RECIPIENT="$TARGET_EMAIL" \
             backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_smtp.py \
@@ -412,10 +428,12 @@ jobs:
             -e PYTHONUNBUFFERED=1 \
             -e RUN_LIVE_TELEGRAM=1 \
             -e SITE_NAME=frontend \
+            -e TELEGRAM_WAIT_FOR_CALLBACKS="${{ inputs.telegram_wait_for_callbacks }}" \
             -e BRIDGE_TIMEOUT_SECONDS="${{ inputs.telegram_bridge_timeout }}" \
             -e TELEGRAM_BOT_TOKEN="$TELEGRAM_BOT_TOKEN" \
             -e TELEGRAM_WEBHOOK_SECRET="$WEBHOOK_SEC" \
             -e TELEGRAM_OWNER_CHAT_ID="$TELEGRAM_OWNER_CHAT_ID" \
+            -e TELEGRAM_ACCOUNTS_CHAT_ID="$ACCOUNTS_CHAT" \
             backend /home/frappe/frappe-bench/env/bin/python -u /tmp/qa_docker/verify_live_telegram_bridge.py \
             2>&1 | tee ../qa-artifacts/live/verify_live_telegram.log
 
@@ -458,12 +476,28 @@ jobs:
               sm = json.load(open("../qa-artifacts/live/live_smtp_results.json"))
               print("\n### Live SMTP Verification\n")
               print(f"- **Server:** `{sm.get('smtp_server')}:{sm.get('smtp_port')}` (`use_ssl={sm.get('use_ssl')}`, `use_tls={sm.get('use_tls')}`)")
+              print(f"- **Test Recipient:** `{sm.get('test_recipient')}` | **Run Started:** `{sm.get('run_started_at', 'n/a')}`")
               print(f"- **Emails Sent:** **{sm.get('sent_count')} / {sm.get('total_checked')}**\n")
 
           if os.path.exists("../qa-artifacts/live/live_telegram_results.json"):
               tg = json.load(open("../qa-artifacts/live/live_telegram_results.json"))
               print("\n### Live Telegram Verification\n")
-              print(f"- **Bot:** `@{tg.get('bot_username')}` | **Callbacks Processed:** {tg.get('callbacks_processed')}")
+              print(
+                  f"- **Bot:** `@{tg.get('bot_username')}` | "
+                  f"**Outbound Verified:** {tg.get('outbound_verified_count', 0)} / {tg.get('outbound_expected_count', 0)} | "
+                  f"**Callback Wait Enabled:** `{tg.get('callback_wait_enabled')}` | "
+                  f"**Callbacks Processed:** {tg.get('callbacks_processed')}\n"
+              )
+              deliveries = tg.get("outbound_deliveries") or []
+              if deliveries:
+                  print("| Message Type | Reference | API Success | Message ID(s) |")
+                  print("| :--- | :--- | :---: | :--- |")
+                  for d in deliveries:
+                      mids = ", ".join(str(m) for m in (d.get("message_ids") or [])) or "-"
+                      ref = f"`{d.get('reference_doctype')}:{d.get('reference_name')}`"
+                      status = "PASS" if d.get("success") else "FAIL"
+                      print(f"| {d.get('message_type')} | {ref} | **{status}** | `{mids}` |")
+                  print()
               print(f"- **Final Document States:** `{json.dumps(tg.get('final_document_states'))}`\n")
           PYEOF
 

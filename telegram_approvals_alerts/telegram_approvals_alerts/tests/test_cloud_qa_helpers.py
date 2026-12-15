@@ -233,3 +233,151 @@ def test_verify_app_installer_ui_install_waits_for_add_new_app_not_list_row():
     assert 'to_contain_text("Add New App"' in install_section
     assert "Add & Install" in install_section
 
+
+def test_collect_outbound_delivery_evidence_both_chats_succeed():
+    mod = _load_docker_module("verify_live_telegram_bridge")
+    owner_chat = "111111"
+    accounts_chat = "222222"
+    logs = [
+        {
+            "name": "TL-1",
+            "status": "Success",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": owner_chat,
+            "response_payload": json.dumps({"message_id": 501}),
+        },
+        {
+            "name": "TL-2",
+            "status": "Success",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": accounts_chat,
+            "response_payload": json.dumps({"message_id": 502}),
+        },
+    ]
+    targets = [
+        ("Overdue Invoice Reminder", "Telegram Settings", "Overdue Reminder", [owner_chat, accounts_chat]),
+    ]
+    deliveries, unauthorized = mod.collect_outbound_delivery_evidence(
+        logs, targets, {owner_chat, accounts_chat}
+    )
+    assert not unauthorized
+    assert len(deliveries) == 1
+    assert deliveries[0]["success"] is True
+    assert deliveries[0]["delivery_count"] == 2
+    assert deliveries[0]["message_ids"] == [501, 502]
+    assert deliveries[0]["expected_chat_ids"] == [owner_chat, accounts_chat]
+    assert deliveries[0]["missing_chat_ids"] == []
+
+
+def test_collect_outbound_delivery_evidence_owner_succeeds_accounts_fails():
+    mod = _load_docker_module("verify_live_telegram_bridge")
+    owner_chat = "111111"
+    accounts_chat = "222222"
+    logs = [
+        {
+            "name": "TL-1",
+            "status": "Success",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": owner_chat,
+            "response_payload": json.dumps({"message_id": 501}),
+        },
+        {
+            "name": "TL-2",
+            "status": "Failed",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": accounts_chat,
+            "response_payload": json.dumps({"error_code": 400, "description": "Bad Request: chat not found"}),
+        },
+    ]
+    targets = [
+        ("Overdue Invoice Reminder", "Telegram Settings", "Overdue Reminder", [owner_chat, accounts_chat]),
+    ]
+    deliveries, unauthorized = mod.collect_outbound_delivery_evidence(
+        logs, targets, {owner_chat, accounts_chat}
+    )
+    assert not unauthorized
+    assert deliveries[0]["success"] is False
+    assert deliveries[0]["missing_chat_ids"] == [accounts_chat]
+    assert deliveries[0]["message_ids"] == [501]
+    assert deliveries[0]["errors"] == ["Bad Request: chat not found"]
+
+
+def test_collect_outbound_delivery_evidence_accounts_succeeds_owner_fails():
+    mod = _load_docker_module("verify_live_telegram_bridge")
+    owner_chat = "111111"
+    accounts_chat = "222222"
+    logs = [
+        {
+            "name": "TL-1",
+            "status": "Failed",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": owner_chat,
+            "response_payload": json.dumps({"error_code": 403, "description": "Forbidden: bot was blocked by the user"}),
+        },
+        {
+            "name": "TL-2",
+            "status": "Success",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": accounts_chat,
+            "response_payload": json.dumps({"message_id": 502}),
+        },
+    ]
+    targets = [
+        ("Overdue Invoice Reminder", "Telegram Settings", "Overdue Reminder", [owner_chat, accounts_chat]),
+    ]
+    deliveries, unauthorized = mod.collect_outbound_delivery_evidence(
+        logs, targets, {owner_chat, accounts_chat}
+    )
+    assert not unauthorized
+    assert deliveries[0]["success"] is False
+    assert deliveries[0]["missing_chat_ids"] == [owner_chat]
+    assert deliveries[0]["message_ids"] == [502]
+    assert deliveries[0]["errors"] == ["Forbidden: bot was blocked by the user"]
+
+
+def test_collect_outbound_delivery_evidence_identical_chat_ids_avoids_duplicate_check():
+    mod = _load_docker_module("verify_live_telegram_bridge")
+    shared_chat = "111111"
+    logs = [
+        {
+            "name": "TL-1",
+            "status": "Success",
+            "reference_doctype": "Telegram Settings",
+            "reference_name": "Overdue Reminder",
+            "telegram_chat_id": shared_chat,
+            "response_payload": json.dumps({"message_id": 601}),
+        },
+    ]
+    targets = [
+        ("Overdue Invoice Reminder", "Telegram Settings", "Overdue Reminder", [shared_chat, shared_chat]),
+    ]
+    deliveries, unauthorized = mod.collect_outbound_delivery_evidence(
+        logs, targets, {shared_chat}
+    )
+    assert not unauthorized
+    assert deliveries[0]["success"] is True
+    assert deliveries[0]["delivery_count"] == 1
+    assert deliveries[0]["expected_chat_ids"] == [shared_chat]
+    assert deliveries[0]["missing_chat_ids"] == []
+    assert deliveries[0]["message_ids"] == [601]
+
+
+def test_telegram_live_qa_workflow_callback_wait_defaults_false():
+    if not WORKFLOW_PATH.exists():
+        pytest.skip("Repo-root .github/workflows is not present in isolated plugin test container")
+    yaml = pytest.importorskip("yaml")
+    data = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    on_block = data.get("on") if "on" in data else data.get(True)
+    dispatch_inputs = on_block["workflow_dispatch"]["inputs"]
+    assert dispatch_inputs["telegram_wait_for_callbacks"]["default"] is False
+    content = WORKFLOW_PATH.read_text(encoding="utf-8")
+    assert "TELEGRAM_WAIT_FOR_CALLBACKS=" in content
+    assert "TELEGRAM_ACCOUNTS_CHAT_ID=" in content
+
+
