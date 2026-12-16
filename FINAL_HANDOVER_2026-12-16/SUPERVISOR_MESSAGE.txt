@@ -1,0 +1,26 @@
+Subject: Final Handover: ERPNext Telegram Approvals & Alerts + App Installer Integration
+
+Hi [Supervisor Name],
+
+I am sharing the final handover package for my ERPNext Telegram Approvals & Alerts assignment (`telegram_approvals_alerts` v0.0.1) with App Installer integration on branch `risna`.
+
+What is completed and verified:
+1. Code & Standalone App Packaging:
+   - Monorepo branch: https://github.com/Hashnate/ERPnext_Master (branch `risna`, commit `2ea9c26`)
+   - Standalone App-Installer-ready plugin: https://github.com/AJFRISNA1219/telegram_approvals_alerts (branch `risna`, commit `997683b`)
+   - App Installer fork: https://github.com/AJFRISNA1219/App-installer (branch `risna`, commit `e97dd91`)
+   - Docker image workflow succeeded (Run #30: https://github.com/Hashnate/ERPnext_Master/actions/runs/49500441609).
+
+2. App Installer & Live ERPNext + HRMS Verification (Temporary CI Stack):
+   - Run #32 (https://github.com/Hashnate/ERPnext_Master/actions/runs/49552822988): Verified real App Installer Desk UI installation (`Installed`, version `0.0.1`, `Up to Date`), multi-container imports across backend/workers/scheduler, custom DocTypes (`Telegram Settings`, `Telegram User Mapping`, `Telegram Log`), Workspace, and 11 Desk UI screenshots.
+   - Run #34 (https://github.com/Hashnate/ERPnext_Master/actions/runs/49721137586): Verified 167 offline unit tests, 164/167 in-container tests (3 CI workflow-path checks skipped inside container), 12/12 Extended Live QA checks (PO, Leave Application, Expense Claim, GL impact, Daily Summary, Overdue Reminders, Mailpit email capture, security/401/403/400/429, and active Workflow transition), and 5/5 real Telegram Bot API outbound deliveries via `@HashnateERPApprovalsBot` (message IDs 2–6, zero errors).
+
+What remains pending / requires your action:
+1. Real External SMTP (`mail.hashnate.com:465`, `risna@hashnate.com`): Blocked because the `SMTP_PASSWORD` secret is not configured in `Hashnate/ERPnext_Master` GitHub Secrets (Mailpit local SMTP delivery passed). Please add `SMTP_PASSWORD` (and `SMTP_TEST_RECIPIENT`) in GitHub Secrets and run the workflow with `run_live_smtp=true`, or configure the outgoing Email Account directly on your Bench.
+2. Real Interactive Telegram Button-Tap Callback Test: Outbound real Telegram delivery passed (`5/5`). Live interactive button-tap testing was safely deferred so `@HashnateERPApprovalsBot` webhook configuration is not disrupted (`deleteWebhook` was not called), and temporary CI containers have no public HTTPS webhook URL. Once installed on your HTTPS Bench (or with an isolated test bot), we can verify live Approve/Reject button taps on test documents.
+3. Permanent Bench Installation: Run #32 verified installation on a temporary CI environment only. Please install `https://github.com/AJFRISNA1219/telegram_approvals_alerts` (`risna`) via App Installer Desk UI (or `bench get-app` / `bench install-app`) on your target ERPNext Bench, then configure `Telegram Settings`, `Telegram User Mapping`, `Email Account`, and `register_webhook`.
+
+All reports, the updated QA evidence workbook (`64/64` Live Plan cases verified), defect log (`BUG-TAA-001` through `BUG-TAA-006` closed), logs, and screenshots are saved in `FINAL_HANDOVER_2026-12-16/` on branch `risna`.
+
+Best regards,
+Risna

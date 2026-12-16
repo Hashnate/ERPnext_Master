@@ -1,0 +1,14 @@
+{
+  "mode": "MOCK_TELEGRAM_API",
+  "real_telegram_messages_sent": false,
+  "po_approval_success": true,
+  "po_rejection_success": true,
+  "leave_approval_success": true,
+  "expense_approval_success": true,
+  "total_mock_messages_sent": 7,
+  "total_mock_message_edits": 4,
+  "total_mock_button_callbacks": 4,
+  "total_mocked_emails": 11,
+  "jsonl_log": "/home/runner/work/ERPnext_Master/ERPnext_Master/telegram_approvals_alerts/logs/mock_telegram_messages.jsonl",
+  "session_log": "/home/runner/work/ERPnext_Master/ERPnext_Master/telegram_approvals_alerts/logs/mock_telegram_session.log"
+}

@@ -1,0 +1,141 @@
+{
+  "bot_username": "HashnateERPApprovalsBot",
+  "bot_id": 9005242247,
+  "created_docs": {
+    "Purchase Order": "PUR-ORD-2026-00006",
+    "Leave Application": "HR-LAP-2026-00008",
+    "Expense Claim": "HR-EXP-2026-00007"
+  },
+  "outbound_verified_count": 5,
+  "outbound_expected_count": 5,
+  "outbound_deliveries": [
+    {
+      "message_type": "Purchase Order",
+      "reference_doctype": "Purchase Order",
+      "reference_name": "PUR-ORD-2026-00006",
+      "success": true,
+      "delivery_count": 1,
+      "message_ids": [
+        2
+      ],
+      "expected_chat_ids": [
+        "7373137807"
+      ],
+      "missing_chat_ids": [],
+      "chat_ids": [
+        "7373137807"
+      ],
+      "log_names": [
+        "16o4f38uir"
+      ],
+      "errors": []
+    },
+    {
+      "message_type": "Leave Application",
+      "reference_doctype": "Leave Application",
+      "reference_name": "HR-LAP-2026-00008",
+      "success": true,
+      "delivery_count": 1,
+      "message_ids": [
+        3
+      ],
+      "expected_chat_ids": [
+        "7373137807"
+      ],
+      "missing_chat_ids": [],
+      "chat_ids": [
+        "7373137807"
+      ],
+      "log_names": [
+        "170jfuaj0f"
+      ],
+      "errors": []
+    },
+    {
+      "message_type": "Expense Claim",
+      "reference_doctype": "Expense Claim",
+      "reference_name": "HR-EXP-2026-00007",
+      "success": true,
+      "delivery_count": 1,
+      "message_ids": [
+        4
+      ],
+      "expected_chat_ids": [
+        "7373137807"
+      ],
+      "missing_chat_ids": [],
+      "chat_ids": [
+        "7373137807"
+      ],
+      "log_names": [
+        "178ou8boh9"
+      ],
+      "errors": []
+    },
+    {
+      "message_type": "Daily Owner Summary",
+      "reference_doctype": "Telegram Settings",
+      "reference_name": "Daily Summary",
+      "success": true,
+      "delivery_count": 1,
+      "message_ids": [
+        5
+      ],
+      "expected_chat_ids": [
+        "7373137807"
+      ],
+      "missing_chat_ids": [],
+      "chat_ids": [
+        "7373137807"
+      ],
+      "log_names": [
+        "17fntq0ruq"
+      ],
+      "errors": []
+    },
+    {
+      "message_type": "Overdue Invoice Reminder",
+      "reference_doctype": "Telegram Settings",
+      "reference_name": "Overdue Reminder",
+      "success": true,
+      "delivery_count": 1,
+      "message_ids": [
+        6
+      ],
+      "expected_chat_ids": [
+        "7373137807"
+      ],
+      "missing_chat_ids": [],
+      "chat_ids": [
+        "7373137807"
+      ],
+      "log_names": [
+        "17obgs2j1g"
+      ],
+      "errors": []
+    }
+  ],
+  "callback_wait_enabled": false,
+  "callback_wait_skipped": true,
+  "bridge_timeout_seconds": 180,
+  "callbacks_processed": 0,
+  "callback_results": [],
+  "final_document_states": {
+    "Purchase Order:PUR-ORD-2026-00006": {
+      "docstatus": 0,
+      "status": "Draft",
+      "approval_status": null
+    },
+    "Leave Application:HR-LAP-2026-00008": {
+      "docstatus": 0,
+      "status": "Open",
+      "approval_status": null
+    },
+    "Expense Claim:HR-EXP-2026-00007": {
+      "docstatus": 0,
+      "status": "Draft",
+      "approval_status": "Draft"
+    }
+  },
+  "run_started_at": "2026-12-16 10:26:52.148954"
+}

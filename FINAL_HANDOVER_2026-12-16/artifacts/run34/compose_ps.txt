@@ -1,0 +1,11 @@
+NAME                                      IMAGE                               COMMAND                  SERVICE       CREATED              STATUS                                     PORTS
+telegram_approvals_alerts-backend-1       telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   backend       About a minute ago   Up 6 seconds (healthy)                     8000/tcp
+telegram_approvals_alerts-frontend-1      telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   frontend      About a minute ago   Up Less than a second (health: starting)   8000/tcp, 0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp
+telegram_approvals_alerts-mailpit-1       axllent/mailpit:latest              "/mailpit"               mailpit       About a minute ago   Up About a minute (healthy)                1025/tcp, 1110/tcp, 0.0.0.0:8025->8025/tcp, [::]:8025->8025/tcp
+telegram_approvals_alerts-mariadb-1       mariadb:10.6                        "docker-entrypoint.s…"   mariadb       About a minute ago   Up About a minute (healthy)                3306/tcp
+telegram_approvals_alerts-queue-long-1    telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   queue-long    About a minute ago   Up 6 seconds                               8000/tcp
+telegram_approvals_alerts-queue-short-1   telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   queue-short   About a minute ago   Up 6 seconds                               8000/tcp
+telegram_approvals_alerts-redis-cache-1   redis:7-alpine                      "docker-entrypoint.s…"   redis-cache   About a minute ago   Up About a minute (healthy)                6379/tcp
+telegram_approvals_alerts-redis-queue-1   redis:7-alpine                      "docker-entrypoint.s…"   redis-queue   About a minute ago   Up About a minute (healthy)                6379/tcp
+telegram_approvals_alerts-scheduler-1     telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   scheduler     About a minute ago   Up 6 seconds                               8000/tcp
+telegram_approvals_alerts-websocket-1     telegram-approvals-erpnext:v15-qa   "/usr/local/bin/entr…"   websocket     About a minute ago   Up 6 seconds                               8000/tcp

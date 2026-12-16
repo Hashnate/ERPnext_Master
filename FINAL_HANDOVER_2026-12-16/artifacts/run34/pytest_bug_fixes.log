@@ -1,0 +1,35 @@
+============================= test session starts ==============================
+platform linux -- Python 3.11.18, pytest-9.2.0, pluggy-1.7.0 -- /opt/hostedtoolcache/Python/3.11.18/x64/bin/python
+cachedir: .pytest_cache
+rootdir: /home/runner/work/ERPnext_Master/ERPnext_Master/telegram_approvals_alerts
+configfile: pyproject.toml
+collecting ... collected 26 items
+
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_live_mode_empty_bot_token_rejected[None] PASSED [  3%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_live_mode_empty_bot_token_rejected[] PASSED [  7%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_live_mode_empty_bot_token_rejected[   ] PASSED [ 11%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_live_mode_masked_stars_without_stored_password_rejected PASSED [ 15%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_mock_mode_empty_bot_token_allowed PASSED [ 19%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_001_live_mode_valid_and_disabled_integration_allowed PASSED [ 23%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_002_parse_and_build_daily_summary_cron PASSED [ 26%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_002_changing_daily_summary_time_updates_single_job_no_duplicates PASSED [ 30%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_002_after_migrate_and_install_hooks_sync_configured_time PASSED [ 34%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_003_workspace_json_and_shortcuts PASSED [ 38%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_003_workspace_desk_url_routing PASSED [ 42%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_003_live_verifier_handles_valid_301_redirect_and_preserves_auth PASSED [ 46%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_003_live_verifier_rejects_broken_301_and_unsafe_redirects PASSED [ 50%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_004_disabled_user_excluded_from_po_leave_expense_notifications PASSED [ 53%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_bug_taa_004_disabled_user_blocked_from_inbound_approval_and_callback PASSED [ 57%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_empty_webhook_body_returns_400_no_traceback[0] PASSED [ 61%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_empty_webhook_body_returns_400_no_traceback[   \n\t  ] PASSED [ 65%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_empty_webhook_body_returns_400_no_traceback[1] PASSED [ 69%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_empty_webhook_body_returns_400_no_traceback[   ] PASSED [ 73%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_none_get_json_returns_400 PASSED [ 76%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_malformed_json_returns_400_no_traceback[{invalid json] PASSED [ 80%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_malformed_json_returns_400_no_traceback[["not", "an_object"]] PASSED [ 84%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_malformed_json_returns_400_no_traceback[\xff\xfe] PASSED [ 88%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_malformed_json_returns_400_no_traceback[{bad] PASSED [ 92%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_invalid_secret_still_returns_401_with_malformed_body PASSED [ 96%]
+telegram_approvals_alerts/tests/test_confirmed_bug_fixes.py::test_taa_tc_063_wsgi_middleware_normalizes_malformed_and_empty_webhook_json PASSED [100%]
+
+============================== 26 passed in 1.17s ==============================

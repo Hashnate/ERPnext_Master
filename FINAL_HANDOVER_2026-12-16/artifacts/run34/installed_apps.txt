@@ -1,0 +1,6 @@
+
+frappe                    15.131.0 UNVERSIONED
+erpnext                   15.129.0 UNVERSIONED
+hrms                      15.64.12 UNVERSIONED
+telegram_approvals_alerts 0.0.1    UNVERSIONED
+

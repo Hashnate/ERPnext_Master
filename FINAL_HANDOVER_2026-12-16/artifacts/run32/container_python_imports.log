@@ -1,0 +1,4 @@
+backend: 0.0.1 /home/frappe/frappe-bench/apps/telegram_approvals_alerts/telegram_approvals_alerts/__init__.py
+queue-short: 0.0.1 /home/frappe/frappe-bench/apps/telegram_approvals_alerts/telegram_approvals_alerts/__init__.py
+queue-long: 0.0.1 /home/frappe/frappe-bench/apps/telegram_approvals_alerts/telegram_approvals_alerts/__init__.py
+scheduler: 0.0.1 /home/frappe/frappe-bench/apps/telegram_approvals_alerts/telegram_approvals_alerts/__init__.py

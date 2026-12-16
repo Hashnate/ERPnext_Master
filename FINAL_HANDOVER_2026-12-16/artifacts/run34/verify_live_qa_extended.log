@@ -1,0 +1,14 @@
+[PASS] BUG-TAA-001 / TAA-TC-007 - Live Mode blank Bot Token rejected via REST API: Live Mode blank and placeholder tokens rejected with HTTP 417 via REST API
+[PASS] BUG-TAA-002 / TAA-TC-010 - Daily Summary time updates Scheduled Job Type cron: Single Scheduled Job Type daily_summary.send_daily_summary updated to cron '45 16 * * *'
+[PASS] BUG-TAA-003 / TAA-TC-001 - Workspace route and shortcuts accessible: Canonical /app/telegram-approvals-alerts HTTP 200; /desk/ 301->/app/ verified (1 hop); shortcuts=['Telegram Log', 'Telegram Settings', 'Telegram User Mapping']
+[PASS] BUG-TAA-004 / TAA-TC-017 - Disabled ERPNext user excluded from outbound & inbound: 0 outbound alerts to MOCK-DISABLED-USER-901 across PO (PUR-ORD-2026-00003), Leave (HR-LAP-2026-00003), Expense (HR-EXP-2026-00003); inbound callback UNAUTHORIZED
+[PASS] BUG-TAA-005 / TAA-TC-063 - Empty/malformed JSON webhook returns HTTP 400: Empty and malformed JSON bodies returned HTTP 400 cleanly without tracebacks
+[PASS] TAA-TC-028..030 - HRMS Leave unauthorized, toggle-off, and insufficient balance: TAA-TC-028 FORBIDDEN on HR-LAP-2026-00004; TAA-TC-029 0 logs on HR-LAP-2026-00005; TAA-TC-030 blocked HR-LAP-2026-00007 cleanly with Failed log
+[PASS] TAA-TC-032,034..036 - HRMS Expense GL check, unauthorized, toggle-off, missing account: TAA-TC-032 GL balanced (55.0); TAA-TC-034 FORBIDDEN; TAA-TC-035 0 logs; TAA-TC-036 missing payable blocked with 0 GL entries
+[PASS] TAA-TC-045 - Customer Overdue Email Reminder queued & delivered to Mailpit: Email Queue created & Mailpit captured 1 email(s) for billing@agrimart.mock and 1 email(s) for qa-contact-only@agrimart.mock (customer_emails_sent=2)
+[PASS] TAA-TC-052 / TAA-TC-053 - Webhook secret token auth (401/200) and bot commands: 401 enforced on missing/invalid secret; 200 on valid secret (['handled_start', 'handled_status', 'handled_help']); 0 secret leaks
+[PASS] TAA-TC-056 - Non-System-Manager denied access to Telegram DocTypes: Non-admin Employee blocked with HTTP {'/api/resource/Telegram Settings/Telegram Settings': 403, '/api/resource/Telegram User Mapping': 403, '/api/resource/Telegram Log': 403}
+Telegram HTTPError [429]: {"ok": false, "error_code": 429, "description": "Too Many Requests: retry after 30"}
+[PASS] TAA-TC-064 - Live-Mode HTTP 429 rate-limit does not block PO save: PO PUR-ORD-2026-00004 saved non-blocking during HTTP 429; Failed log 0p5j2s5r01 masked token
+[PASS] LIVE-WORKFLOW - Active ERPNext Workflow transition via Telegram callback: Active Workflow transitioned PO PUR-ORD-2026-00005 -> Approved QA (docstatus=1)
+[verify_extended] Summary saved to /home/frappe/frappe-bench/sites/live_qa_results.json: 12/12 PASSED

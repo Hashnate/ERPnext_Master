@@ -1,0 +1,79 @@
+{
+  "total_checks": 12,
+  "passed": 12,
+  "failed": 0,
+  "results": [
+    {
+      "id": "BUG-TAA-001 / TAA-TC-007",
+      "title": "Live Mode blank Bot Token rejected via REST API",
+      "status": "PASS",
+      "detail": "Live Mode blank and placeholder tokens rejected with HTTP 417 via REST API"
+    },
+    {
+      "id": "BUG-TAA-002 / TAA-TC-010",
+      "title": "Daily Summary time updates Scheduled Job Type cron",
+      "status": "PASS",
+      "detail": "Single Scheduled Job Type daily_summary.send_daily_summary updated to cron '45 16 * * *'"
+    },
+    {
+      "id": "BUG-TAA-003 / TAA-TC-001",
+      "title": "Workspace route and shortcuts accessible",
+      "status": "PASS",
+      "detail": "Canonical /app/telegram-approvals-alerts HTTP 200; /desk/ 301->/app/ verified (1 hop); shortcuts=['Telegram Log', 'Telegram Settings', 'Telegram User Mapping']"
+    },
+    {
+      "id": "BUG-TAA-004 / TAA-TC-017",
+      "title": "Disabled ERPNext user excluded from outbound & inbound",
+      "status": "PASS",
+      "detail": "0 outbound alerts to MOCK-DISABLED-USER-901 across PO (PUR-ORD-2026-00003), Leave (HR-LAP-2026-00003), Expense (HR-EXP-2026-00003); inbound callback UNAUTHORIZED"
+    },
+    {
+      "id": "BUG-TAA-005 / TAA-TC-063",
+      "title": "Empty/malformed JSON webhook returns HTTP 400",
+      "status": "PASS",
+      "detail": "Empty and malformed JSON bodies returned HTTP 400 cleanly without tracebacks"
+    },
+    {
+      "id": "TAA-TC-028..030",
+      "title": "HRMS Leave unauthorized, toggle-off, and insufficient balance",
+      "status": "PASS",
+      "detail": "TAA-TC-028 FORBIDDEN on HR-LAP-2026-00004; TAA-TC-029 0 logs on HR-LAP-2026-00005; TAA-TC-030 blocked HR-LAP-2026-00007 cleanly with Failed log"
+    },
+    {
+      "id": "TAA-TC-032,034..036",
+      "title": "HRMS Expense GL check, unauthorized, toggle-off, missing account",
+      "status": "PASS",
+      "detail": "TAA-TC-032 GL balanced (55.0); TAA-TC-034 FORBIDDEN; TAA-TC-035 0 logs; TAA-TC-036 missing payable blocked with 0 GL entries"
+    },
+    {
+      "id": "TAA-TC-045",
+      "title": "Customer Overdue Email Reminder queued & delivered to Mailpit",
+      "status": "PASS",
+      "detail": "Email Queue created & Mailpit captured 1 email(s) for billing@agrimart.mock and 1 email(s) for qa-contact-only@agrimart.mock (customer_emails_sent=2)"
+    },
+    {
+      "id": "TAA-TC-052 / TAA-TC-053",
+      "title": "Webhook secret token auth (401/200) and bot commands",
+      "status": "PASS",
+      "detail": "401 enforced on missing/invalid secret; 200 on valid secret (['handled_start', 'handled_status', 'handled_help']); 0 secret leaks"
+    },
+    {
+      "id": "TAA-TC-056",
+      "title": "Non-System-Manager denied access to Telegram DocTypes",
+      "status": "PASS",
+      "detail": "Non-admin Employee blocked with HTTP {'/api/resource/Telegram Settings/Telegram Settings': 403, '/api/resource/Telegram User Mapping': 403, '/api/resource/Telegram Log': 403}"
+    },
+    {
+      "id": "TAA-TC-064",
+      "title": "Live-Mode HTTP 429 rate-limit does not block PO save",
+      "status": "PASS",
+      "detail": "PO PUR-ORD-2026-00004 saved non-blocking during HTTP 429; Failed log 0p5j2s5r01 masked token"
+    },
+    {
+      "id": "LIVE-WORKFLOW",
+      "title": "Active ERPNext Workflow transition via Telegram callback",
+      "status": "PASS",
+      "detail": "Active Workflow transitioned PO PUR-ORD-2026-00005 -> Approved QA (docstatus=1)"
+    }
+  ]
+}

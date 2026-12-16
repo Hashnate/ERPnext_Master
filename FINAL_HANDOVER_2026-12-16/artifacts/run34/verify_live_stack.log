@@ -1,0 +1,13 @@
+[verify] Installed apps verified: ['erpnext', 'frappe', 'hrms', 'telegram_approvals_alerts']
+[verify] Required custom DocTypes verified.
+[verify] Frontend health, login, and Mock Telegram Mode verified.
+[verify] Purchase Order approve (PUR-ORD-2026-00001) & reject (PUR-ORD-2026-00002) verified.
+[verify] Leave Application approve (HR-LAP-2026-00001) & reject (HR-LAP-2026-00002) verified.
+[verify] Expense Claim approve (HR-EXP-2026-00001) & reject (HR-EXP-2026-00002) verified.
+[verify] Daily Summary & Overdue Invoice Reminder jobs verified.
+[verify] Mailpit SMTP delivery verified (8 email(s) captured).
+[verify] Audit & Mock logs verified: 36 mock JSONL events, 18 Telegram Log records.
+[verify] Workspace and Desk routing verified: canonical=/app/telegram-approvals-alerts, hops=1, shortcuts=['Telegram Log', 'Telegram Settings', 'Telegram User Mapping']
+[verify] Webhook empty & malformed JSON HTTP 400 checks verified.
+[verify] Live Bot Token validation and Daily Summary scheduler sync verified.
+[verify] ALL LIVE ERPNEXT + HRMS + MOCK TELEGRAM CHECKS PASSED!
