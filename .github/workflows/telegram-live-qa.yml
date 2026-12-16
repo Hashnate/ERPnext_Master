@@ -407,6 +407,7 @@ jobs:
 
           COMPOSE_CMD="docker compose ${{ steps.mode.outputs.compose_files }}"
           $COMPOSE_CMD up -d --no-deps --force-recreate backend queue-short queue-long scheduler
+          $COMPOSE_CMD restart frontend
 
           echo "Waiting for ERPNext frontend..."
           HEALTHY=0
