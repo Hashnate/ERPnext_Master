@@ -40,7 +40,7 @@ All safe, authorized development, App Installer integration, automated testing, 
 | Workflow | Run # | Trigger / Commit | Verified Result | Exact Run URL |
 | :--- | :---: | :--- | :--- | :--- |
 | **Live ERPNext + HRMS QA Verification** | **#34** | `workflow_dispatch` (`2ea9c26`) | **SUCCESS** — 167 offline pytest, 164/167 in-container pytest (3 workflow-file checks skipped in container), 12/12 Extended QA, 8 Mailpit + 2 customer emails, **5/5 real Telegram Bot API deliveries** (`@HashnateERPApprovalsBot`) | https://github.com/Hashnate/ERPnext_Master/actions/runs/49721137586 |
-| **Live ERPNext + HRMS QA Verification** | **#32** | `push` (`507d3d8`) | **SUCCESS** — Real **App Installer Desk UI** install of `telegram_approvals_alerts` `0.0.1` on ERPNext `15.131.0` + HRMS `15.64.12`, `Up to Date` (`commits_behind: 0`), multi-container imports, 11 Desk UI screenshots | https://github.com/Hashnate/ERPnext_Master/actions/runs/49552822988 |
+| **Live ERPNext + HRMS QA Verification** | **#32** | `push` (`507d3d8`) | **SUCCESS** — Real **App Installer Desk UI** install of `telegram_approvals_alerts` `0.0.1` on Frappe `15.131.0` + ERPNext `15.129.0` + HRMS `15.64.12`, `Up to Date` (`commits_behind: 0`), multi-container imports, 11 Desk UI screenshots | https://github.com/Hashnate/ERPnext_Master/actions/runs/49552822988 |
 | **Build & Publish ERPNext Telegram Approvals Docker Image** | **#30** | `push` (`afe76d8`) | **SUCCESS** — Built & published `ghcr.io/hashnate/telegram-approvals-erpnext:v15` + exported TAR artifact | https://github.com/Hashnate/ERPnext_Master/actions/runs/49500441609 |
 
 ---
