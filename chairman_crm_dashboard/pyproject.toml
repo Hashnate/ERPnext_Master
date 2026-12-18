@@ -1,0 +1,13 @@
+[project]
+name = "chairman_crm_dashboard"
+authors = [
+    { name = "Hashnate", email = "sivathees@hashnate.com" }
+]
+description = "Chairman's Consolidated CRM Dashboard (KPIs and 6 Management Review Reports)"
+requires-python = ">=3.10"
+dynamic = ["version"]
+dependencies = []
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"

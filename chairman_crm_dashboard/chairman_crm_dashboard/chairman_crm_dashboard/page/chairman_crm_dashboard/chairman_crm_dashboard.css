@@ -1,0 +1,392 @@
+.chairman-crm-dashboard {
+	max-width: 1280px;
+	margin: 0 auto;
+	padding: 20px 24px 48px;
+}
+
+.crm-dash-header {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	align-items: flex-end;
+	gap: 12px;
+	margin-bottom: 14px;
+}
+
+.crm-dash-title {
+	margin: 0 0 4px;
+	font-size: 26px;
+	font-weight: 700;
+	color: #11374d;
+	letter-spacing: -0.01em;
+}
+
+.crm-dash-subtitle {
+	margin: 0;
+	font-size: 13px;
+	color: #64748b;
+}
+
+.crm-dash-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.crm-mode-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 4px 10px;
+	border-radius: 9999px;
+	font-size: 12px;
+	font-weight: 600;
+	background: #e6f4f0;
+	color: #0d745a;
+}
+
+/* Common Filters Bar */
+.crm-filters-bar {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 10px;
+	background: #ffffff;
+	border: 1px solid #dce5ea;
+	border-radius: 10px;
+	padding: 12px 14px;
+	margin-bottom: 16px;
+}
+
+.crm-filter-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	position: relative;
+}
+
+.crm-filter-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: #475569;
+	text-transform: uppercase;
+	letter-spacing: 0.02em;
+}
+
+.crm-multiselect-btn {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	width: 100%;
+	padding: 6px 10px;
+	background: #f8fafc;
+	border: 1px solid #cbd5e1;
+	border-radius: 6px;
+	font-size: 12.5px;
+	color: #0f172a;
+	cursor: pointer;
+	text-align: left;
+}
+
+.crm-multiselect-btn span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.crm-multiselect-menu {
+	position: absolute;
+	top: 100%;
+	left: 0;
+	right: 0;
+	z-index: 50;
+	margin-top: 4px;
+	background: #ffffff;
+	border: 1px solid #cbd5e1;
+	border-radius: 8px;
+	box-shadow: 0 10px 25px rgba(15, 23, 42, 0.12);
+	max-height: 220px;
+	overflow-y: auto;
+	padding: 6px;
+	display: none;
+}
+
+.crm-multiselect-menu.open {
+	display: block;
+}
+
+.crm-multiselect-option {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 5px 8px;
+	border-radius: 4px;
+	font-size: 12.5px;
+	color: #1e293b;
+	cursor: pointer;
+	margin: 0;
+	font-weight: 400;
+}
+
+.crm-multiselect-option:hover {
+	background: #f1f5f9;
+}
+
+.crm-date-range {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.crm-date-input {
+	width: 100%;
+	padding: 5px 8px;
+	background: #f8fafc;
+	border: 1px solid #cbd5e1;
+	border-radius: 6px;
+	font-size: 12px;
+	color: #0f172a;
+}
+
+.crm-filter-actions {
+	display: flex;
+	align-items: flex-end;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+/* PDF Page 1 KPI Strip (Mint band) */
+.crm-kpi-strip {
+	display: grid;
+	grid-template-columns: repeat(5, minmax(0, 1fr));
+	gap: 12px;
+	background: #eef7f4;
+	border-radius: 10px;
+	padding: 18px 22px;
+	margin-bottom: 12px;
+}
+
+.crm-kpi-card {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.crm-kpi-value {
+	font-size: 28px;
+	font-weight: 700;
+	line-height: 1.15;
+	color: #0d745a;
+}
+
+.crm-kpi-label {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: #1e293b;
+}
+
+/* PDF Page 1 Value Totals Bar (Deep Navy) */
+.crm-value-bar {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	background: #ffffff;
+	border: 1px solid #dce5ea;
+	border-radius: 10px;
+	overflow: hidden;
+	margin-bottom: 24px;
+}
+
+.crm-value-col {
+	display: flex;
+	flex-direction: column;
+}
+
+.crm-value-head {
+	background: #11374d;
+	color: #ffffff;
+	font-size: 12px;
+	font-weight: 600;
+	padding: 9px 14px;
+	text-align: right;
+}
+
+.crm-value-num {
+	font-size: 16px;
+	font-weight: 600;
+	color: #0f172a;
+	padding: 10px 14px;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Six Report Charts Grid */
+.crm-section-heading {
+	font-size: 16px;
+	font-weight: 700;
+	color: #11374d;
+	margin: 22px 0 12px;
+}
+
+.crm-charts-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 18px;
+	margin-bottom: 24px;
+}
+
+.crm-chart-card {
+	background: #ffffff;
+	border: 1px solid #e2e8f0;
+	border-radius: 12px;
+	padding: 16px 18px;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.crm-chart-card-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	margin-bottom: 8px;
+}
+
+.crm-chart-title {
+	margin: 0;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: #11374d;
+}
+
+.crm-chart-sub {
+	font-size: 11.5px;
+	color: #64748b;
+}
+
+/* PDF Page 1 Summary Tables & Detailed Lead List */
+.crm-tables-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 18px;
+	margin-bottom: 24px;
+}
+
+.crm-table-card {
+	background: #ffffff;
+	border: 1px solid #dce5ea;
+	border-radius: 10px;
+	overflow: auto;
+}
+
+.crm-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 12.5px;
+}
+
+.crm-table thead th {
+	background: #11374d;
+	color: #ffffff;
+	font-weight: 600;
+	padding: 8px 12px;
+	text-align: left;
+	white-space: nowrap;
+}
+
+.crm-table thead th.num,
+.crm-table tbody td.num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.crm-table tbody td {
+	padding: 7px 12px;
+	color: #1e293b;
+	border-bottom: 1px solid #edf2f7;
+}
+
+.crm-table tbody tr:nth-child(even) td {
+	background: #f2f8f6;
+}
+
+.crm-table tbody tr:last-child td {
+	border-bottom: none;
+}
+
+.crm-table tfoot td {
+	background: #e6f2ef;
+	font-weight: 700;
+	color: #0f172a;
+	padding: 8px 12px;
+	border-top: 2px solid #11374d;
+}
+
+.crm-table tfoot td.num {
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+/* Report Tabs */
+.crm-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-bottom: 18px;
+	border-bottom: 2px solid #e2e8f0;
+	padding-bottom: 10px;
+}
+
+.crm-tab-btn {
+	padding: 6px 12px;
+	border-radius: 6px;
+	border: 1px solid #cbd5e1;
+	background: #ffffff;
+	color: #334155;
+	font-size: 12.5px;
+	font-weight: 600;
+	cursor: pointer;
+	transition: all 0.15s ease;
+}
+
+.crm-tab-btn:hover {
+	background: #f1f5f9;
+}
+
+.crm-tab-btn.active {
+	background: #11374d;
+	border-color: #11374d;
+	color: #ffffff;
+}
+
+.crm-report-block {
+	margin-bottom: 24px;
+}
+
+.crm-report-title {
+	margin: 0 0 4px;
+	font-size: 20px;
+	font-weight: 700;
+	color: #11374d;
+}
+
+.crm-report-note {
+	margin: 0 0 12px;
+	font-size: 12.5px;
+	color: #64748b;
+}
+
+.crm-report-subhead {
+	margin: 18px 0 8px;
+	font-size: 14px;
+	font-weight: 700;
+	color: #11374d;
+}
+
+@media (max-width: 960px) {
+	.crm-filters-bar,
+	.crm-kpi-strip {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	.crm-value-bar,
+	.crm-charts-grid,
+	.crm-tables-grid {
+		grid-template-columns: 1fr;
+	}
+}
