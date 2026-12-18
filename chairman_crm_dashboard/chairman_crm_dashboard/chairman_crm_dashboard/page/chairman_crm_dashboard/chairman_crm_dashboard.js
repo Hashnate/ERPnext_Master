@@ -237,10 +237,6 @@ class ChairmanCRMDashboard {
 					</p>
 				</div>
 				<div class="crm-dash-controls">
-					<span class="crm-mode-badge">${modeLabel}</span>
-					<button class="btn btn-default btn-sm" data-action="toggle-mode">
-						${data.source_mode === "sample" ? __("Use Live Data") : __("View Sample (PDF)")}
-					</button>
 					<button class="btn btn-default btn-sm" data-action="export-excel">
 						${__("Export Excel (Filtered)")}
 					</button>
@@ -617,10 +613,6 @@ class ChairmanCRMDashboard {
 
 		this.$root.find('[data-action="refresh"]').on("click", () => this.load_data());
 		this.$root.find('[data-action="export-excel"]').on("click", () => this.export_excel());
-		this.$root.find('[data-action="toggle-mode"]').on("click", () => {
-			this.mode = this.mode === "sample" ? "live" : "sample";
-			this.load_data();
-		});
 		this.$root.find('[data-action="clear-filters"]').on("click", () => {
 			this.filters = {
 				sales_rep: [],
