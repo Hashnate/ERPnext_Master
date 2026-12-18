@@ -1,0 +1,223 @@
+/* Card-based Desktop (/desk) layout matching the Workspaces & Modules design */
+
+body.desktop-page {
+	background-color: #f8fafc;
+}
+
+[data-theme="dark"] body.desktop-page {
+	background-color: var(--bg-color);
+}
+
+body.desktop-page .navbar-container {
+	background-color: #ffffff;
+	border-bottom: 1px solid #e2e8f0;
+}
+
+[data-theme="dark"] body.desktop-page .navbar-container {
+	background-color: var(--card-bg);
+	border-bottom-color: var(--border-color);
+}
+
+body.desktop-page .desktop-container {
+	display: flex;
+	justify-content: center;
+	align-items: flex-start;
+	padding: 32px 24px 48px;
+}
+
+body.desktop-page .desktop-container > .icons-container {
+	width: 100%;
+	max-width: 1240px;
+	margin-top: 0;
+	padding: 0;
+	gap: 0;
+}
+
+body.desktop-page .desktop-workspaces-header {
+	margin-bottom: 24px;
+}
+
+body.desktop-page .desktop-workspaces-title {
+	margin: 0 0 6px;
+	font-size: 22px;
+	font-weight: 700;
+	line-height: 1.3;
+	color: #0f172a;
+	letter-spacing: -0.01em;
+}
+
+body.desktop-page .desktop-workspaces-subtitle {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.5;
+	color: #64748b;
+}
+
+[data-theme="dark"] body.desktop-page .desktop-workspaces-title {
+	color: var(--text-color);
+}
+
+[data-theme="dark"] body.desktop-page .desktop-workspaces-subtitle {
+	color: var(--text-muted);
+}
+
+/* Main 4-column card grid (keep folder modal grid intact) */
+body.desktop-page .desktop-container > .icons-container > .icons {
+	display: grid !important;
+	grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+	grid-template-rows: none;
+	gap: 16px;
+	justify-items: stretch;
+	align-items: stretch;
+	width: 100%;
+}
+
+@media (max-width: 1120px) {
+	body.desktop-page .desktop-container > .icons-container > .icons {
+		grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+	}
+}
+
+@media (max-width: 820px) {
+	body.desktop-page .desktop-container > .icons-container > .icons {
+		grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+	}
+}
+
+@media (max-width: 540px) {
+	body.desktop-page .desktop-container {
+		padding: 20px 14px 36px;
+	}
+
+	body.desktop-page .desktop-container > .icons-container > .icons {
+		grid-template-columns: 1fr !important;
+	}
+}
+
+/* Horizontal module card */
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 14px;
+	width: 100%;
+	height: auto;
+	min-height: 84px;
+	padding: 16px 18px;
+	background-color: #ffffff;
+	border: 1px solid #e2e8f0;
+	border-radius: 14px;
+	box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+	transition: box-shadow 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+	text-decoration: none;
+	box-sizing: border-box;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon:hover {
+	border-color: #cbd5e1;
+	box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+	transform: translateY(-1px);
+}
+
+[data-theme="dark"] body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon {
+	background-color: var(--card-bg);
+	border-color: var(--border-color);
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-link::after {
+	border-radius: 14px;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-container {
+	width: 44px;
+	height: 44px;
+	min-width: 44px;
+	padding: 8px;
+	border-radius: 12px;
+	flex-shrink: 0;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-container img {
+	width: 28px;
+	height: 28px;
+	object-fit: contain;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon:hover .icon-container {
+	transform: none;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-caption {
+	flex: 1;
+	min-width: 0;
+	height: auto;
+	text-align: left;
+	text-wrap: normal;
+	justify-content: center;
+	gap: 3px;
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-title {
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: 1.3;
+	color: #0f172a;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+[data-theme="dark"] body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-title {
+	color: var(--text-color);
+}
+
+body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-subtitle {
+	font-size: 12.5px;
+	font-weight: 400;
+	line-height: 1.35;
+	color: #64748b;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	white-space: normal;
+}
+
+[data-theme="dark"] body.desktop-page .desktop-container > .icons-container > .icons > .desktop-icon .icon-subtitle {
+	color: var(--text-muted);
+}
+
+/* Right circular arrow indicator */
+body.desktop-page .desktop-card-arrow {
+	width: 30px;
+	height: 30px;
+	min-width: 30px;
+	border-radius: 9999px;
+	background-color: #f1f5f9;
+	color: #64748b;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+	transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+body.desktop-page .desktop-icon:hover .desktop-card-arrow {
+	background-color: #e2e8f0;
+	color: #0f172a;
+}
+
+[data-theme="dark"] body.desktop-page .desktop-card-arrow {
+	background-color: var(--surface-gray-2);
+	color: var(--text-muted);
+}
+
+[data-theme="dark"] body.desktop-page .desktop-icon:hover .desktop-card-arrow {
+	background-color: var(--surface-gray-3);
+	color: var(--text-color);
+}
+
+body.desktop-page .desktop-icon.desktop-edit-mode .desktop-card-arrow {
+	display: none;
+}

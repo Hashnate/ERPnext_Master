@@ -7,6 +7,9 @@ app_license = "MIT"
 
 required_apps = ["erpnext"]
 
+app_include_css = "/assets/erpnext_sri_lanka/css/desktop_theme.css"
+app_include_js = "/assets/erpnext_sri_lanka/js/desktop_theme.js"
+
 doctype_js = {
 	"Payment Order": "public/js/sri_lanka_bank_payment.js",
 	"Payroll Entry": "public/js/sri_lanka_bank_payment.js",
