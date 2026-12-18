@@ -7,5 +7,7 @@ app_license = "MIT"
 
 required_apps = ["erpnext"]
 
+app_include_js = "/assets/chairman_crm_dashboard/js/crm_sidebar_access.js"
+
 after_install = "chairman_crm_dashboard.custom_fields.setup_lead_custom_fields"
 after_migrate = "chairman_crm_dashboard.custom_fields.setup_lead_custom_fields"

@@ -384,6 +384,7 @@ def _build_dashboard_payload(mode="auto", filters=None):
 
 @frappe.whitelist()
 def get_dashboard_data(mode="auto", filters=None):
+	frappe.only_for(("Chairman", "System Manager"))
 	return _build_dashboard_payload(mode=mode, filters=filters)
 
 
@@ -460,6 +461,7 @@ def _write_matrix_sheet(ws, row_label, matrix):
 
 @frappe.whitelist()
 def export_excel(mode="auto", filters=None):
+	frappe.only_for(("Chairman", "System Manager"))
 	data = _build_dashboard_payload(mode=mode, filters=filters)
 	wb = openpyxl.Workbook()
 

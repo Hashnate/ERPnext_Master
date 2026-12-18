@@ -98,7 +98,42 @@ def setup_product_categories():
 
 
 def setup_crm_workspace_shortcuts():
-	"""Place Chairman's CRM Dashboard & Product Category inside ERPNext's CRM Workspace."""
+	"""Place Chairman's CRM Dashboard & Product Category inside ERPNext's CRM Sidebar and Workspace."""
+	if frappe.db.exists("Sidebar", "CRM"):
+		sb = frappe.get_doc("Sidebar", "CRM")
+		existing_links = {item.link_to for item in sb.items if item.link_to}
+		sb_changed = False
+
+		if "chairman-crm-dashboard" not in existing_links:
+			sb.append(
+				"items",
+				{
+					"label": "Chairman's CRM Dashboard",
+					"type": "Link",
+					"link_type": "Page",
+					"link_to": "chairman-crm-dashboard",
+					"icon": "chart",
+					"idx": 2,
+				},
+			)
+			sb_changed = True
+
+		if "CRM Product Category" not in existing_links:
+			sb.append(
+				"items",
+				{
+					"label": "CRM Product Category",
+					"type": "Link",
+					"link_type": "DocType",
+					"link_to": "CRM Product Category",
+					"icon": "tag",
+				},
+			)
+			sb_changed = True
+
+		if sb_changed:
+			sb.save(ignore_permissions=True)
+
 	if not frappe.db.exists("Workspace", "CRM"):
 		return
 
@@ -162,7 +197,15 @@ def setup_crm_workspace_shortcuts():
 		ws.save(ignore_permissions=True)
 
 
+def setup_chairman_role():
+	if not frappe.db.exists("Role", "Chairman"):
+		frappe.get_doc({"doctype": "Role", "role_name": "Chairman", "desk_access": 1}).insert(
+			ignore_permissions=True
+		)
+
+
 def setup_lead_custom_fields():
+	setup_chairman_role()
 	setup_product_categories()
 	for dt, fields in LEAD_CUSTOM_FIELDS.items():
 		for df in fields:
