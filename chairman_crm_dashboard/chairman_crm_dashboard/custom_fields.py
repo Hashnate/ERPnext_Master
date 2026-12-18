@@ -97,6 +97,71 @@ def setup_product_categories():
 			)
 
 
+def setup_crm_workspace_shortcuts():
+	"""Place Chairman's CRM Dashboard & Product Category inside ERPNext's CRM Workspace."""
+	if not frappe.db.exists("Workspace", "CRM"):
+		return
+
+	import json
+
+	ws = frappe.get_doc("Workspace", "CRM")
+	existing_links = {s.link_to for s in ws.shortcuts}
+	changed = False
+
+	if "chairman-crm-dashboard" not in existing_links:
+		ws.append(
+			"shortcuts",
+			{
+				"label": "Chairman's CRM Dashboard",
+				"type": "Page",
+				"link_to": "chairman-crm-dashboard",
+				"color": "Teal",
+			},
+		)
+		changed = True
+
+	if "CRM Product Category" not in existing_links:
+		ws.append(
+			"shortcuts",
+			{
+				"label": "CRM Product Category",
+				"type": "DocType",
+				"link_to": "CRM Product Category",
+			},
+		)
+		changed = True
+
+	if changed:
+		content = json.loads(ws.content or "[]")
+		existing_ids = {block.get("id") for block in content}
+		if "crm_chairman_header" not in existing_ids:
+			content.append(
+				{
+					"id": "crm_chairman_header",
+					"type": "header",
+					"data": {"text": "<span class=\"h4\"><b>Chairman's CRM Analytics</b></span>", "col": 12},
+				}
+			)
+		if "crm_chairman_dash_sc" not in existing_ids:
+			content.append(
+				{
+					"id": "crm_chairman_dash_sc",
+					"type": "shortcut",
+					"data": {"shortcut_name": "Chairman's CRM Dashboard", "col": 4},
+				}
+			)
+		if "crm_product_cat_sc" not in existing_ids:
+			content.append(
+				{
+					"id": "crm_product_cat_sc",
+					"type": "shortcut",
+					"data": {"shortcut_name": "CRM Product Category", "col": 4},
+				}
+			)
+		ws.content = json.dumps(content)
+		ws.save(ignore_permissions=True)
+
+
 def setup_lead_custom_fields():
 	setup_product_categories()
 	for dt, fields in LEAD_CUSTOM_FIELDS.items():
@@ -106,4 +171,5 @@ def setup_lead_custom_fields():
 			if old_type and old_type != df["fieldtype"]:
 				frappe.delete_doc("Custom Field", cf_name, ignore_permissions=True)
 	create_custom_fields(LEAD_CUSTOM_FIELDS, update=True)
+	setup_crm_workspace_shortcuts()
 	frappe.db.commit()
